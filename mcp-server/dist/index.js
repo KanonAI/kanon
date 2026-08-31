@@ -14671,18 +14671,31 @@ async function requestOnce(target, method, path, body, meta, opts) {
   }
   return { ok: true, ...json };
 }
+function rejectedTheSignals(r) {
+  if (r.status !== 400) return false;
+  return JSON.stringify(r.detail ?? r.error).includes("signals");
+}
 async function pushBundle(config, bundle, repoSlug) {
-  const r = await request(
-    config,
-    "POST",
-    "/api/ingest",
-    { repoSlug, bundle }
-  );
+  const post = (body) => request(config, "POST", "/api/ingest", {
+    repoSlug,
+    bundle: body
+  });
+  let r = await post(bundle);
+  let signalsDropped = false;
+  if (!r.ok && rejectedTheSignals(r) && isRecord(bundle) && "signals" in bundle) {
+    const { signals: _dropped, ...withoutSignals } = bundle;
+    r = await post(withoutSignals);
+    signalsDropped = r.ok;
+  }
   if (!r.ok) return r;
   return {
     ...r,
-    reviewUrl: `${config.url.replace(/\/$/, "")}/discovery/${encodeURIComponent(repoSlug)}`
+    reviewUrl: `${config.url.replace(/\/$/, "")}/discovery/${encodeURIComponent(repoSlug)}`,
+    ...signalsDropped ? { signalsDropped: true } : {}
   };
+}
+function isRecord(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function getTaxonomy(config, repoSlug, view = "compact") {
   return request(
@@ -14891,6 +14904,14 @@ function readScreens(runDir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => readJson(join(dir, f)));
 }
+function readSignals(runDir) {
+  const path = join(runDir, "signals-raw.json");
+  if (!existsSync(path)) return [];
+  const raw = readJson(path);
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_BUNDLE_SIGNALS);
+}
+var MAX_BUNDLE_SIGNALS = 8e3;
 function readTransitions(runDir) {
   const path = join(runDir, "transitions.jsonl");
   if (!existsSync(path)) return [];
@@ -14906,6 +14927,7 @@ function assembleBundle(opts) {
     );
   }
   const proposal = readJson(proposalPath);
+  const signals = readSignals(opts.runDir);
   const repoSlug = opts.repoSlug ?? manifest.repoSlug;
   if (!repoSlug) {
     throw new Error("no repoSlug \u2014 pass it or set it in manifest.json");
@@ -14966,7 +14988,8 @@ function assembleBundle(opts) {
       ...opts.role ?? manifest.role ? { role: opts.role ?? manifest.role } : {}
     },
     screenGraph: { screens, transitions },
-    proposal
+    proposal,
+    ...signals.length > 0 ? { signals } : {}
   };
   const proposalShape = proposal;
   const domains = proposalShape.domains ?? [];
@@ -14982,7 +15005,8 @@ function assembleBundle(opts) {
       transitions: transitions.length,
       droppedTransitions: dropped,
       domains: domains.length,
-      features: domains.reduce((n, d) => n + (d.features?.length ?? 0), 0)
+      features: domains.reduce((n, d) => n + (d.features?.length ?? 0), 0),
+      signals: signals.length
     }
   };
 }
@@ -19812,6 +19836,9 @@ function computeReachableSet(input) {
   return { files: all, frontier: all.filter((f) => f.reason !== "seed") };
 }
 var rank = (r) => r === "seed" ? 0 : r === "calls-in" ? 1 : 2;
+
+// ../../../src/domain/worker/runner.ts
+var DISPATCH_UNCLAIMED_TIMEOUT_SECONDS = 15 * 60;
 
 // ../../../src/domain/billing/plan.ts
 var STARTER_FEATURES = [];

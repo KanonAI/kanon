@@ -1,0 +1,113 @@
+name: Kanon worker
+
+# Kanon fires this when someone queues work in the app. It never runs on a
+# push or a PR — the only trigger is Kanon asking for a specific task.
+#
+# IMPORTANT: repository_dispatch only starts workflows that exist on your
+# DEFAULT branch. Until this file is merged there, Kanon's dispatches are
+# accepted by GitHub and quietly do nothing.
+on:
+  repository_dispatch:
+    types: [kanon-task]
+
+# One run per task (or per sweep). Never cancel in progress: a re-fired
+# dispatch is a duplicate, not a newer version of the work, and killing the
+# original would abandon a run that is already writing code.
+concurrency:
+  group: kanon-${{ github.event.client_payload.taskId || github.event.client_payload.batchId }}
+  cancel-in-progress: false
+
+jobs:
+  task:
+    name: run the queued Kanon task
+    runs-on: ubuntu-latest
+    # Must exceed KANON_TASK_TIMEOUT_MINUTES so the task's own lease decides
+    # the outcome. If GitHub kills the job first, Kanon sees a runner that
+    # stopped heartbeating rather than a task that failed.
+    timeout-minutes: 60
+
+    steps:
+      # fetch-depth: 0 — the runner resolves the base branch and may create one
+      # from it. A shallow clone has no base to branch from.
+      #
+      # token — NOT the default GITHUB_TOKEN. A push made with it triggers no
+      # workflows, so the pull request this job opens would sit with no checks,
+      # no coverage would ever reach Kanon, and nothing would move to Verified.
+      # Use a fine-grained PAT scoped to THIS repository with Contents: write
+      # and Pull requests: write, and nothing else.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.KANON_PUSH_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Installing Claude Code and the plugin costs a minute or two of your
+      # Actions time on every run. Cached on the plugin version, so a Kanon
+      # release correctly misses the cache and everything else hits it.
+      - name: Cache the Kanon toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm-global
+          key: kanon-toolchain-${{ runner.os }}-${{ vars.KANON_PLUGIN_VERSION }}
+
+      - name: Install Claude Code and the Kanon plugin
+        run: |
+          npm config set prefix "$HOME/.npm-global"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.npm-global/bin:$PATH"
+          command -v claude >/dev/null || npm i -g @anthropic-ai/claude-code
+          claude plugin marketplace add KanonAI/kanon
+          claude plugin install kanon@kanon
+
+      # client_payload is data from an API call. Interpolating it straight into
+      # a run: block would be a shell-injection sink, so it arrives through env
+      # and is used as a quoted variable, and its shape is checked first.
+      - name: Run the task
+        env:
+          TASK_ID: ${{ github.event.client_payload.taskId }}
+          BATCH_ID: ${{ github.event.client_payload.batchId }}
+          # Your Claude subscription pays for this run. Mint it with
+          # `claude setup-token`, ideally from a dedicated automation seat so
+          # worker runs do not eat an engineer's interactive budget.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          KANON_API_TOKEN: ${{ secrets.KANON_API_TOKEN }}
+          KANON_URL: ${{ vars.KANON_URL }}
+          KANON_REPO_SLUG: ${{ vars.KANON_REPO_SLUG }}
+          # The task opens its pull request with `gh`.
+          GH_TOKEN: ${{ secrets.KANON_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          CLI="$HOME/.npm-global/lib/node_modules/@anthropic-ai/claude-code/../../kanon/mcp-server/dist/cli.js"
+          if [ ! -f "$CLI" ]; then
+            CLI="$(find "$HOME/.claude" -path '*kanon/mcp-server/dist/cli.js' -print -quit)"
+          fi
+          if [ -z "${CLI:-}" ] || [ ! -f "$CLI" ]; then
+            echo "could not locate the Kanon plugin CLI" >&2
+            exit 1
+          fi
+
+          # A stable worker id per repository. Without it every job mints a new
+          # one and your runner list fills with single-use ghosts.
+          WORKER_ID="ci-${{ github.repository_id }}"
+
+          if [ -n "${TASK_ID:-}" ]; then
+            case "$TASK_ID" in
+              task_*) ;;
+              *) echo "refusing a malformed task id" >&2; exit 1 ;;
+            esac
+            node "$CLI" run-task --task "$TASK_ID" \
+              --worker-id "$WORKER_ID" --no-worktree
+          else
+            case "${BATCH_ID:-}" in
+              batch_*) ;;
+              *) echo "refusing a malformed batch id" >&2; exit 1 ;;
+            esac
+            # A sweep arrives as ONE dispatch and is drained here in the order
+            # Kanon set, so the fact-sheet pass still finishes before the scans
+            # that read what it wrote.
+            node "$CLI" run-task --batch "$BATCH_ID" \
+              --worker-id "$WORKER_ID" --no-worktree
+          fi

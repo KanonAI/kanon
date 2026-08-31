@@ -197,6 +197,16 @@ out of the queue via `hasGuide`, so re-deriving is safe.
      and offer the alternative that still works: **re-scanning a feature that
      already has a guide never consumes quota**, so list the `hasGuide: true`
      features as what you CAN do now.
+     **In `--non-interactive` mode, end that report with exactly this line:**
+
+     ```
+     KANON_PLAN_LIMIT used=<features.used> limit=<features.limit> upgrade=<upgradeUrl>
+     ```
+
+     Stopping here is a clean exit, so without the marker the daemon files the
+     run as a SUCCESS that scanned nothing — and the app's upgrade card, which
+     only renders on a failed task, never appears. Emit it only headless: a
+     human reading the terminal gets the prose, not a token.
    - **`lastSlot: true`** → exactly one new feature can still land. Say so
      before you start, and in scan-all (§10) ask WHICH feature should take the
      slot instead of letting queue order spend it.
@@ -562,7 +572,7 @@ already-pushed features fall out via `hasGuide`.
 | `check:merge` reports a `conflict` | One rule key claimed by two DIFFERENT statements — rename one in its `claims/<aspect>.jsonl` and re-run merge. Identical restatements dedupe silently, no action. |
 | Freshness `unchanged:false` when you expected unchanged | The manifest's `capabilities`/`featureName` likely don't match the approved feature — populate them from `get_taxonomy view:"full"`. Harmless: a mismatch only researches, never a false skip; the push still returns `skipped:true`. |
 | Push `skipped:true` | Unchanged — the server kept the existing guide. Nothing to do. |
-| `whoami` `entitlement.atLimit` | Stop before §2. A NEW feature can't be stored. Report used/limit + `upgradeUrl`; offer re-scans of `hasGuide: true` features, which never consume quota. |
+| `whoami` `entitlement.atLimit` | Stop before §2. A NEW feature can't be stored. Report used/limit + `upgradeUrl`; offer re-scans of `hasGuide: true` features, which never consume quota. Headless, end the report with the `KANON_PLAN_LIMIT used=… limit=… upgrade=…` line — see §1; without it the clean exit is filed as a success. |
 | Push 403 with `detail.limit` | The plan cap, not a bad bundle. Mark `failed`, keep the run dir, hand over `detail.upgradeUrl`, and say the bundle re-pushes as-is with no re-research. Warn if it lives in a worktree that cleanup will delete. |
 | Scan-all: one feature fails terminally | Mark its manifest `failed` with a note, continue the fleet, report it in the summary. |
 | `--next` / scan-all finds an empty queue | Every approved feature already has a guide — report that and stop. |

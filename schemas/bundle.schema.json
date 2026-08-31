@@ -309,6 +309,51 @@
       ],
       "additionalProperties": false
     },
+    "signals": {
+      "maxItems": 8000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "route",
+              "doc",
+              "i18n",
+              "graphql",
+              "openapi",
+              "flag",
+              "nav",
+              "guard",
+              "ownership",
+              "dir",
+              "module",
+              "schema",
+              "crawl",
+              "affinity",
+              "agent"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "value",
+          "ref"
+        ],
+        "additionalProperties": false
+      }
+    },
     "transcript": {
       "type": "string",
       "maxLength": 200000

@@ -184,6 +184,11 @@ run dir:
   `backendExpectations` (route → the backend globs its boundary must
   include), and `routes` (the page-route inventory `apply-patch` grounds
   patched routes against).
+- **`signals-raw.json`** — the harvest itself, for the machine. `assemble`
+  carries it into the bundle so the server can rank the taxonomy on the same
+  mechanical evidence a server-side run gets (the collectors only ever run
+  here). **Never read this file** — `signals-digest.md` is the same evidence,
+  written for you.
 - **`draft-proposal.json`** — a full draft taxonomy compiled from the
   signals: nav labels as feature names, route clusters as lifecycles,
   expectation globs as boundaries, evidence copied from the signals. **You

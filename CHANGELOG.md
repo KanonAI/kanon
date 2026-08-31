@@ -1,5 +1,150 @@
 # Changelog
 
+## 0.33.0 — 2026-08-30
+
+**Kanon tasks can run in your own GitHub Actions, so a queued change produces a
+pull request with nobody's laptop on.** Your Claude subscription still pays for
+the work; what changes is only where it happens.
+
+`/kanon:setup-worker` mints the tokens, writes the workflow, and opens a pull
+request for it. It deliberately stops there rather than declaring success,
+because of the one thing about this that surprises everyone:
+`repository_dispatch` only starts workflows that already exist on your DEFAULT
+branch. Until that PR is merged, Kanon's dispatches are accepted by GitHub and
+quietly do nothing. The skill says so plainly, and Kanon's own UI keeps the
+buttons shut until a job has actually run once.
+
+- **`/kanon:setup-worker`** — the whole setup: three secrets, three repository
+  variables, one workflow, one merge.
+- **The workflow refuses the default `GITHUB_TOKEN`.** A branch pushed with it
+  triggers no workflows, so the pull request would get no checks, no coverage
+  would reach Kanon, and nothing would move to Verified — while looking
+  entirely successful. It asks for a fine-grained token scoped to the one repo
+  with Contents and Pull requests write, and nothing more.
+- **A sweep arrives as one dispatch, not one job per feature**, and is drained
+  in Kanon's order so the fact-sheet pass still finishes before the scans that
+  read what it wrote.
+- **`/kanon:worker` now offers GitHub Actions as a third option** alongside the
+  managed service and this session.
+- `make plugin-validate` now lints skill frontmatter too — pointed at a
+  directory with no manifest the validator checks components, which is the only
+  thing that catches a malformed SKILL.md before it ships.
+
+## 0.32.0 — 2026-08-30
+
+**A task can now be handed to a runner instead of only being found by one.**
+The daemon polls forever and takes whatever is next, which is the right shape
+for a laptop and the wrong shape for anything the server starts. A CI job or a
+cloud session is launched WITH a task id and has to take that work
+specifically — otherwise a dispatch for task A runs task B while A waits for a
+dispatch that already happened.
+
+Nothing about executing a task changed. Claim, lease, heartbeat, activity
+idempotency and cancellation are the same code; what is new is only which row
+gets claimed and that the process can end afterwards.
+
+- **`run-task --task <id>`** — claim one named task, execute it, exit. The exit
+  code is the point: `0` finished, `1` failed or was never reported to the
+  server, `2` nothing was claimed. `2` is deliberately not `1`, because a
+  re-fired dispatch losing the claim race is a duplicate, not a failure, and
+  marking it red would teach people to ignore red.
+- **`run-task --batch <id>`** — drain one sweep in the server's order. A sweep
+  enqueues a fact-sheet head plus one scan per feature, and the scans must wait
+  for the head. Dispatching each member separately would both break that
+  ordering and open one CI job per feature, so a sweep is handed over once and
+  drained here. A failed member no longer costs the rest of the sweep.
+- **`--worker-id`** — a stable identity for an ephemeral runner. Without it
+  every CI job mints a fresh worker id and the workspace's runner list fills
+  with single-use ghosts.
+- **`--no-worktree`** — run in the checkout instead of a git worktree. A CI
+  checkout is already disposable and already on the right ref, and the worktree
+  helper is actively hostile there: it resolves a ref `actions/checkout` does
+  not create, then adds a worktree from a base a shallow clone never fetched.
+
+## 0.31.0 — 2026-08-19
+
+**The daemon lands the change now, so a worker run can no longer do the whole
+job and then fail to keep it.** A session implemented a full slice — tests
+green, PR body written — and was refused `git add`, `git commit` and `git
+stash` seven times. The work survived only because the worktree is kept on
+failure.
+
+The cause is not a missing grant. Claude Code evaluates permission rules
+`deny → ask → allow`, first match wins, and specificity does not enter into it.
+Anyone with `Bash(git add:*)` or `Bash(git commit:*)` in their `ask` rules — an
+ordinary, sensible thing to have — outranks the worker's `Bash` grant, and a
+headless `-p` session has nobody to answer the prompt, so the call is denied
+outright. Every escape hatch is closed by design: an explicit ask rule is not
+auto-approved in ANY permission mode, `bypassPermissions` included, and a
+PreToolUse hook returning `"allow"` does not bypass it either. **Nothing the
+daemon can pass on the command line fixes this.**
+
+What the daemon can do is not ask.
+
+- **`/kanon:work` hands off instead of committing** when `KANON_TASK_BRANCH` is
+  set. It writes `.kanon/handoff.json` — `commitMessage`, `prTitle`, `prBody`,
+  `draft` — and stops. Interactive runs are unchanged: a human can approve a
+  prompt, so they still commit, push and open the PR themselves.
+- **The daemon commits, pushes and opens the PR** as a plain child process,
+  with no permission layer anywhere near it — the same way it already runs git
+  for worktree and fetch plumbing. `git add -A`, because the worktree is the
+  session's alone and a curated pathspec silently drops a file the session
+  created and forgot to name.
+- **`draft` stays true unless the session explicitly says otherwise**, so a
+  missing or malformed flag can never promote unverified work to review-ready.
+- **Idempotent.** Nothing to land returns without an empty commit; work the
+  session managed to commit itself is pushed rather than re-committed; a branch
+  that already has a PR gets that PR back rather than a second one.
+- **A failed landing fails the task and IS retryable** — unlike a denial. The
+  commit is already made or the work is still in the worktree, so the retry
+  re-enters a session with nothing to do and the daemon simply pushes again. A
+  flaky `gh` must not strand a finished slice.
+
+## 0.30.0 — 2026-08-17
+
+**A scan refused by the plan cap no longer reports itself as a success.**
+Stopping at `entitlement.atLimit` in §1 is a CLEAN exit — the skill reads
+`whoami`, refuses, and finishes its turn normally — so the daemon filed the run
+as succeeded with the summary "Scanned all approved features" when nothing had
+been scanned. The app's upgrade card only renders on a failed task, so the
+better the preflight worked, the less the refusal was ever seen.
+
+- **Headless, §1 now emits a marker** on the refusal:
+  `KANON_PLAN_LIMIT used=<n> limit=<n> upgrade=<url>`. Interactive runs are
+  unchanged — a human reading the terminal gets the prose, not a token.
+- **The daemon reads it** and files the task `failed`, not `succeeded`, with
+  "at the scanned-feature limit (5 of 5) — nothing was scanned, so nothing was
+  spent" and the upgrade link. Never retried: the entitlement does not change
+  between attempts, so a retry buys the same refusal three times on the
+  customer's subscription.
+- **The worktree is cleaned up** as it is on success. Nothing ran, so there is
+  no partial work to resume into.
+
+## 0.29.0 — 2026-08-17
+
+**A pushed taxonomy is ranked on evidence, not on the outline alone.** Kanon
+orders every domain and feature by *relevance* — how much of the product runs
+through it — and that ranking is fed by a deterministic prior fused from six
+mechanical readings (schema in-degree, nav slot, route surface, doc mentions,
+affinity, file count). Server-side discovery had it. A plugin push did not:
+the collectors run HERE, on your machine, and the harvest never left it, so
+the server ranked bundle-produced taxonomies with no mechanical evidence at
+all — silently, since ranking is deliberately non-fatal.
+
+- **`discover-collect` keeps the raw harvest** in `signals-raw.json` (the
+  machine copy; `signals-digest.md` is still the one you read).
+- **`assemble` carries it into the bundle** as the new optional `signals`
+  field, and reports the count in its stats. A crawl-only run has no harvest
+  and pushes exactly as before.
+- **The server computes the prior** from those signals on ingest — the same
+  `buildPrior` a server-side run uses, so re-weighting relevance never needs
+  a plugin release. What you see in triage is the same explained rank: the
+  reading behind it, not just a number.
+
+Against a server too old to know the field, the push is retried once without
+it and reports `signalsDropped` — the taxonomy lands either way, and a
+degraded push never reads as a clean one.
+
 ## 0.28.0 — 2026-08-14
 
 **A scan that cannot be stored is refused before it costs anything.** The

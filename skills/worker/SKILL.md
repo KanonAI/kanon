@@ -73,6 +73,17 @@ Blocks for as long as the daemon runs, and **dies when the session ends**.
 > plainly, and keep the session on it rather than moving to other work. Either
 > way the session is the worker's lifetime — never background it and wander off.
 
+### C. GitHub Actions (no machine at all)
+
+If the team would rather not keep any machine up, the work can run in their own
+GitHub Actions instead, paid for by the same Claude subscription. That is a
+different setup, not a daemon: point them at **`/kanon:setup-worker`** and stop
+here.
+
+Worth saying plainly when you offer it: it needs one workflow file merged to
+their default branch, so it is not instant, and `discover` still needs a local
+runner because it crawls an app on localhost.
+
 Tell the user before it starts:
 - It polls their Kanon workspace every few seconds and executes queued tasks
   **on this machine** — one at a time, each in a git worktree under

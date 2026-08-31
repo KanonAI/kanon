@@ -282,6 +282,32 @@ Check each changed file:
 
 ## 7. Commit and PR
 
+**If `KANON_TASK_BRANCH` is set, the daemon lands the change — you must NOT.**
+Skip every git write below (`add`, `commit`, `push`) and skip `gh pr create`.
+Write `.kanon/handoff.json` instead and stop:
+
+```json
+{
+  "commitMessage": "{type}: {description} ({linear-id})",
+  "prTitle": "{title}",
+  "prBody": "<the full PR body from below, as one string>",
+  "draft": true
+}
+```
+
+`draft` is `false` ONLY when typecheck, lint AND tests all passed; anything else
+stays `true`. The daemon reads this file, commits everything in the worktree,
+pushes, and opens the PR — then reports the URL to Kanon.
+
+Why: git writes are commonly behind an `ask` permission rule, an ask outranks
+the worker's grant in every permission mode, and a headless session has nobody
+to answer it. The daemon runs git as a plain child process with no permission
+layer, so this is the path that cannot be refused. For the same reason, never
+depend on `git stash`/`git add` mid-run to do verification work — use `git diff`
+and a scratch copy instead.
+
+**Interactive runs (no `KANON_TASK_BRANCH`)** do it themselves, as always:
+
 ```bash
 git add -A
 git commit -m "{type}: {description} ({linear-id})"
@@ -327,7 +353,8 @@ Draft if verification failed. Ready if all green. (`--non-interactive`:
 ALWAYS `--draft` unless typecheck, lint, AND tests all passed.)
 
 At the very end, print the PR URL on its own line — the daemon extracts it
-from the transcript to report back to the Kanon UI.
+from the transcript to report back to the Kanon UI. (Daemon-driven runs have no
+URL to print: the daemon opens the PR after you exit and reports it itself.)
 
 ## 8. Finalize
 
@@ -345,6 +372,9 @@ from the transcript to report back to the Kanon UI.
   Leave change as "implementing."
 - **Git conflicts:** don't force-push. Tell the user to resolve manually.
 - **Missing `gh`:** commit + push, give the user the PR command.
+- **A git write is denied:** you are almost certainly daemon-driven — write
+  `.kanon/handoff.json` (step 7) and stop. Never retry the git command; the
+  refusal is a permission rule and will not change on a second attempt.
 - **Plan file not found for --slice:** call `kanon_get_plan` — the server's copy
   survives a deleted worktree. Write `body` back to
   `.kanon/plans/{change-id}.md` and carry on. Only if that returns

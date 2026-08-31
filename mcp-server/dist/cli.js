@@ -6,8 +6,8 @@ var __export = (target, all) => {
 };
 
 // src/cli.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync12, writeFileSync as writeFileSync8 } from "node:fs";
-import { join as join24, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync13, writeFileSync as writeFileSync8 } from "node:fs";
+import { join as join25, resolve as resolve3 } from "node:path";
 
 // src/api.ts
 var GUIDANCE = {
@@ -194,6 +194,26 @@ function claimTask(config3, input) {
     { retries: 2 }
   );
 }
+function claimTaskById(config3, taskId, input) {
+  return request(
+    config3,
+    "POST",
+    `/api/worker/tasks/${encodeURIComponent(taskId)}/claim`,
+    input,
+    void 0,
+    { retries: 2 }
+  );
+}
+function claimNextInBatch(config3, batchId, input) {
+  return request(
+    config3,
+    "POST",
+    `/api/worker/batches/${encodeURIComponent(batchId)}/claim`,
+    input,
+    void 0,
+    { retries: 2 }
+  );
+}
 function postTaskEvents(config3, taskId, input) {
   return request(
     config3,
@@ -282,6 +302,14 @@ function readScreens(runDir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => readJson(join(dir, f)));
 }
+function readSignals(runDir) {
+  const path = join(runDir, "signals-raw.json");
+  if (!existsSync(path)) return [];
+  const raw = readJson(path);
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_BUNDLE_SIGNALS);
+}
+var MAX_BUNDLE_SIGNALS = 8e3;
 function readTransitions(runDir) {
   const path = join(runDir, "transitions.jsonl");
   if (!existsSync(path)) return [];
@@ -297,6 +325,7 @@ function assembleBundle(opts) {
     );
   }
   const proposal = readJson(proposalPath);
+  const signals = readSignals(opts.runDir);
   const repoSlug = opts.repoSlug ?? manifest.repoSlug;
   if (!repoSlug) {
     throw new Error("no repoSlug \u2014 pass it or set it in manifest.json");
@@ -357,7 +386,8 @@ function assembleBundle(opts) {
       ...opts.role ?? manifest.role ? { role: opts.role ?? manifest.role } : {}
     },
     screenGraph: { screens, transitions },
-    proposal
+    proposal,
+    ...signals.length > 0 ? { signals } : {}
   };
   const proposalShape = proposal;
   const domains = proposalShape.domains ?? [];
@@ -373,7 +403,8 @@ function assembleBundle(opts) {
       transitions: transitions.length,
       droppedTransitions: dropped,
       domains: domains.length,
-      features: domains.reduce((n, d) => n + (d.features?.length ?? 0), 0)
+      features: domains.reduce((n, d) => n + (d.features?.length ?? 0), 0),
+      signals: signals.length
     }
   };
 }
@@ -675,8 +706,8 @@ var format = {
 function isLeapYear(year) {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
-function date(str) {
-  const matches = str.match(DATE);
+function date(str2) {
+  const matches = str2.match(DATE);
   if (!matches)
     return false;
   const year = +matches[1];
@@ -684,8 +715,8 @@ function date(str) {
   const day = +matches[3];
   return month >= 1 && month <= 12 && day >= 1 && day <= (month == 2 && isLeapYear(year) ? 29 : DAYS[month]);
 }
-function time(full, str) {
-  const matches = str.match(TIME);
+function time(full, str2) {
+  const matches = str2.match(TIME);
   if (!matches)
     return false;
   const hour = +matches[1];
@@ -695,21 +726,21 @@ function time(full, str) {
   return (hour <= 23 && minute <= 59 && second <= 59 || hour == 23 && minute == 59 && second == 60) && (!full || timeZone);
 }
 var DATE_TIME_SEPARATOR = /t|\s/i;
-function date_time(str) {
-  const dateTime = str.split(DATE_TIME_SEPARATOR);
+function date_time(str2) {
+  const dateTime = str2.split(DATE_TIME_SEPARATOR);
   return dateTime.length == 2 && date(dateTime[0]) && time(true, dateTime[1]);
 }
 var NOT_URI_FRAGMENT = /\/|:/;
 var URI_PATTERN = /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-function uri(str) {
-  return NOT_URI_FRAGMENT.test(str) && URI_PATTERN.test(str);
+function uri(str2) {
+  return NOT_URI_FRAGMENT.test(str2) && URI_PATTERN.test(str2);
 }
 var Z_ANCHOR = /[^\\]\\Z/;
-function regex(str) {
-  if (Z_ANCHOR.test(str))
+function regex(str2) {
+  if (Z_ANCHOR.test(str2))
     return false;
   try {
-    new RegExp(str, "u");
+    new RegExp(str2, "u");
     return true;
   } catch (e) {
     return false;
@@ -1725,19 +1756,19 @@ function pluginVersion(pluginRoot) {
 }
 
 // src/daemon/daemon.ts
-import { spawn, execFile as execFile3 } from "node:child_process";
+import { spawn, execFile as execFile4 } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   createWriteStream,
   existsSync as existsSync5,
   mkdirSync as mkdirSync3,
-  readFileSync as readFileSync7,
+  readFileSync as readFileSync8,
   writeFileSync as writeFileSync3
 } from "node:fs";
 import { hostname } from "node:os";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 import { createInterface } from "node:readline";
-import { promisify as promisify3 } from "node:util";
+import { promisify as promisify4 } from "node:util";
 
 // src/scan/git.ts
 import { execFile } from "node:child_process";
@@ -2056,6 +2087,26 @@ function resultTextFromLine(line) {
   }
   return null;
 }
+var PLAN_LIMIT_MARKER = "KANON_PLAN_LIMIT";
+var PLAN_LIMIT_RE = new RegExp(
+  `${PLAN_LIMIT_MARKER}\\s+used=(\\d+)\\s+limit=(\\d+)(?:\\s+upgrade=([^\\s"\\\\]+))?`
+);
+function extractPlanLimitStop(text) {
+  const m = PLAN_LIMIT_RE.exec(text);
+  if (!m) return null;
+  return {
+    used: Number(m[1]),
+    limit: Number(m[2]),
+    upgradeUrl: m[3] ?? null
+  };
+}
+function planLimitMessage(stop) {
+  return [
+    `at the scanned-feature limit (${stop.used} of ${stop.limit}) \u2014`,
+    "nothing was scanned, so nothing was spent.",
+    stop.upgradeUrl ? `Add slots: ${stop.upgradeUrl}` : null
+  ].filter(Boolean).join(" ");
+}
 var PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
 function extractPrUrl(text) {
   let match;
@@ -2241,12 +2292,12 @@ async function ensureWorktreeUnlocked(repoRoot2, key, branch) {
   }
   return { dir, reused: false, inherited: null };
 }
-function removeWorktree(repoRoot2, dir, log2) {
+function removeWorktree(repoRoot2, dir, log3) {
   return withRepoLock(repoRoot2, async () => {
     try {
       await git2(repoRoot2, ["worktree", "remove", "--force", dir]);
     } catch (e) {
-      log2(`could not remove worktree ${dir}: ${firstLine(e)}`);
+      log3(`could not remove worktree ${dir}: ${firstLine(e)}`);
     }
   });
 }
@@ -2259,8 +2310,109 @@ async function defaultBranch(repoRoot2) {
   }
 }
 
-// src/daemon/daemon.ts
+// src/daemon/handoff.ts
+import { execFile as execFile3 } from "node:child_process";
+import { readFileSync as readFileSync7, rmSync as rmSync3 } from "node:fs";
+import { join as join8 } from "node:path";
+import { promisify as promisify3 } from "node:util";
 var execFileAsync2 = promisify3(execFile3);
+var HANDOFF_FILE = ".kanon/handoff.json";
+var str = (v) => typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
+function readHandoff(worktree) {
+  let raw;
+  try {
+    raw = readFileSync7(join8(worktree, HANDOFF_FILE), "utf8");
+  } catch {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const o = parsed;
+  const commitMessage = str(o.commitMessage);
+  const prTitle = str(o.prTitle);
+  const prBody = str(o.prBody);
+  if (!commitMessage || !prTitle || !prBody) return null;
+  return { commitMessage, prTitle, prBody, draft: o.draft !== false };
+}
+var realRun = async (cmd, args2, cwd) => {
+  const { stdout } = await execFileAsync2(cmd, args2, { cwd });
+  return stdout;
+};
+async function isDirty(run, worktree) {
+  return (await run("git", ["status", "--porcelain"], worktree)).trim().length > 0;
+}
+async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
+  for (const ref of [`origin/${branch}`, `origin/${baseBranch}`]) {
+    try {
+      const out = await run("git", ["rev-list", "--count", `${ref}..HEAD`], worktree);
+      return Number(out.trim()) > 0;
+    } catch {
+    }
+  }
+  return false;
+}
+async function landChange(opts) {
+  const { worktree, branch, baseBranch, handoff, log: log3 } = opts;
+  const run = opts.run ?? realRun;
+  const git4 = (args3) => run("git", args3, worktree);
+  const dirty = await isDirty(run, worktree);
+  if (dirty) {
+    await git4(["add", "-A"]);
+    await git4(["commit", "--no-verify", "-m", handoff.commitMessage]);
+    log3(`committed on ${branch}: ${handoff.commitMessage.split("\n")[0]}`);
+  }
+  if (!dirty && !await hasUnpushedCommits(run, worktree, branch, baseBranch)) {
+    log3(`nothing to land on ${branch} \u2014 no changes and nothing unpushed`);
+    return null;
+  }
+  await git4(["push", "--no-verify", "-u", "origin", branch]);
+  log3(`pushed ${branch}`);
+  const existing = await viewPr(run, worktree);
+  if (existing) {
+    log3(`PR already open for ${branch}: ${existing.prUrl}`);
+    return existing;
+  }
+  const args2 = [
+    "pr",
+    "create",
+    "--base",
+    baseBranch,
+    "--head",
+    branch,
+    "--title",
+    handoff.prTitle,
+    "--body",
+    handoff.prBody
+  ];
+  if (handoff.draft) args2.push("--draft");
+  await run("gh", args2, worktree);
+  const opened = await viewPr(run, worktree);
+  if (opened) log3(`opened PR ${opened.prUrl}${handoff.draft ? " (draft)" : ""}`);
+  return opened;
+}
+async function viewPr(run, worktree) {
+  try {
+    const stdout = await run("gh", ["pr", "view", "--json", "url,number"], worktree);
+    const parsed = JSON.parse(stdout);
+    return parsed.url ? { prUrl: parsed.url, prNumber: parsed.number ?? 0 } : null;
+  } catch {
+    return null;
+  }
+}
+function clearHandoff(worktree) {
+  try {
+    rmSync3(join8(worktree, HANDOFF_FILE));
+  } catch {
+  }
+}
+
+// src/daemon/daemon.ts
+var execFileAsync3 = promisify4(execFile4);
 var DEFAULT_TASK_TIMEOUT_MINUTES = 30;
 var FLUSH_INTERVAL_MS = 2e3;
 var FLUSH_BATCH_SIZE = 20;
@@ -2291,9 +2443,9 @@ function killSessionTree(child, signal) {
 }
 function openSessionLog(repoRoot2, taskId, attempt) {
   try {
-    const dir = join8(repoRoot2, ".kanon", "sessions");
+    const dir = join9(repoRoot2, ".kanon", "sessions");
     mkdirSync3(dir, { recursive: true });
-    const path = join8(dir, `${taskId}-attempt${attempt}.jsonl`);
+    const path = join9(dir, `${taskId}-attempt${attempt}.jsonl`);
     log(`task ${taskId}: session log \u2192 ${path}`);
     return createWriteStream(path, { flags: "a" });
   } catch {
@@ -2301,9 +2453,9 @@ function openSessionLog(repoRoot2, taskId, attempt) {
   }
 }
 function loadWorkerId(env = process.env) {
-  const path = join8(kanonHome(env), "worker.json");
+  const path = join9(kanonHome(env), "worker.json");
   try {
-    const parsed = JSON.parse(readFileSync7(path, "utf8"));
+    const parsed = JSON.parse(readFileSync8(path, "utf8"));
     if (typeof parsed.workerId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(parsed.workerId)) {
       return parsed.workerId;
     }
@@ -2320,7 +2472,7 @@ function loadWorkerId(env = process.env) {
   return workerId;
 }
 async function git3(cwd, args2) {
-  const { stdout } = await execFileAsync2("git", args2, { cwd });
+  const { stdout } = await execFileAsync3("git", args2, { cwd });
   return stdout.trim();
 }
 async function preflight(repoRoot2) {
@@ -2331,7 +2483,7 @@ async function preflight(repoRoot2) {
   ];
   for (const [cmd, args2] of checks) {
     try {
-      await execFileAsync2(cmd, args2, { cwd: repoRoot2 });
+      await execFileAsync3(cmd, args2, { cwd: repoRoot2 });
     } catch (e) {
       throw new Error(
         `preflight failed: \`${cmd} ${args2.join(" ")}\` \u2014 ${e instanceof Error ? e.message.split("\n")[0] : e}`
@@ -2383,7 +2535,12 @@ function taskDescriptor(task) {
   }
 }
 var RESUME_FAILED = "the recorded session could not be resumed \u2014 starting a fresh one";
-async function executeTask(api, workerId, repoRoot2, task, cliJsPath) {
+async function acquireWorkspace(repoRoot2, task, branch, useWorktree) {
+  if (!useWorktree) return { dir: repoRoot2, reused: false, inherited: null };
+  return ensureWorktree(repoRoot2, worktreeKey(task), branch);
+}
+async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {}) {
+  const useWorktree = opts.useWorktree ?? true;
   log(`task ${task.id}: claimed (${taskDescriptor(task)})`);
   let seq = 0;
   let buffer = [];
@@ -2426,7 +2583,7 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath) {
       const key = worktreeKey(task);
       let handle;
       try {
-        handle = await ensureWorktree(repoRoot2, key, branch);
+        handle = await acquireWorkspace(repoRoot2, task, branch, useWorktree);
       } catch (e) {
         resolvePromise({
           outcome: "failed",
@@ -2464,6 +2621,7 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath) {
       );
       let timedOut = false;
       let stalled = false;
+      let landError = null;
       child = spawn(
         "claude",
         [
@@ -2551,7 +2709,8 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath) {
         const resultText = resultTextFromLine(line);
         if (resultText !== null) transcript += `
 ${resultText}`;
-        else if (line.includes("github.com")) transcript += `
+        else if (line.includes("github.com") || line.includes(PLAN_LIMIT_MARKER))
+          transcript += `
 ${line}`;
         if (buffer.length >= FLUSH_BATCH_SIZE) void flush();
       });
@@ -2568,16 +2727,34 @@ ${line}`;
             if (buffer.length >= before) break;
           }
           let pr = isChangeTask(task) ? extractPrUrl(transcript) : null;
-          if (isChangeTask(task) && !pr && code === 0) {
-            try {
-              const { stdout } = await execFileAsync2(
-                "gh",
-                ["pr", "view", "--json", "url,number"],
-                { cwd: worktree }
-              );
-              const parsed = JSON.parse(stdout);
-              if (parsed.url) pr = { prUrl: parsed.url, prNumber: parsed.number ?? 0 };
-            } catch {
+          if (isChangeTask(task) && !pr && code === 0 && !timedOut && !cancelled && !stalled && branch) {
+            const handoff = readHandoff(worktree);
+            if (handoff) {
+              try {
+                pr = await landChange({
+                  worktree,
+                  branch,
+                  baseBranch: await defaultBranch(repoRoot2),
+                  handoff,
+                  log: (line) => log(`task ${task.id}: ${line}`)
+                });
+                clearHandoff(worktree);
+              } catch (e) {
+                landError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+                log(`task ${task.id}: could not land the change \u2014 ${landError}`);
+                push({ kind: "error", label: `could not land the change \u2014 ${landError}` });
+              }
+            } else {
+              try {
+                const { stdout } = await execFileAsync3(
+                  "gh",
+                  ["pr", "view", "--json", "url,number"],
+                  { cwd: worktree }
+                );
+                const parsed = JSON.parse(stdout);
+                if (parsed.url) pr = { prUrl: parsed.url, prNumber: parsed.number ?? 0 };
+              } catch {
+              }
             }
           }
           const resumeFailed = resumeId !== null && !started && code !== 0;
@@ -2591,16 +2768,23 @@ ${line}`;
             log(`task ${task.id}: ${deniedSummary}`);
             push({ kind: "error", label: deniedSummary });
           }
-          const succeeded = code === 0 && !timedOut && !cancelled && !stalled && deniedTools.length === 0;
-          if (succeeded) {
-            await removeWorktree(repoRoot2, worktree, log);
-            forgetSessionId(key);
-          } else {
+          const planLimit = extractPlanLimitStop(transcript);
+          if (planLimit) log(`task ${task.id}: ${planLimitMessage(planLimit)}`);
+          const succeeded = code === 0 && !timedOut && !cancelled && !stalled && deniedTools.length === 0 && planLimit === null && // The session can finish perfectly and still leave the work
+          // unlanded if git or gh refused us. A change task that opened no PR
+          // has not delivered, whatever the exit code says.
+          landError === null;
+          if (succeeded || planLimit) {
+            if (useWorktree) {
+              await removeWorktree(repoRoot2, worktree, log);
+              forgetSessionId(key);
+            }
+          } else if (useWorktree) {
             log(`task ${task.id}: keeping worktree to resume from: ${worktree}`);
           }
           const summary = !succeeded ? null : task.type === "discover" ? "Discovery pushed \u2014 review the proposals" : task.type === "scan" ? task.payload.feature ? `Scanned ${task.payload.feature}` : "Scanned all approved features" : `Completed ${task.payload.changeId}`;
           const detail = lastErrorText ?? (stderrTail ? stderrTail.slice(-300) : null);
-          const terminal = resumeFailed ? RESUME_FAILED : stalled ? `session went silent for ${IDLE_OUTPUT_LIMIT_MINUTES} minutes${detail ? ` \u2014 ${detail}` : ""}` : timedOut ? `task timed out after ${timeoutMinutes} minutes` : code !== 0 ? `claude exited with code ${code}${detail ? ` \u2014 ${detail}` : ""}` : null;
+          const terminal = planLimit ? planLimitMessage(planLimit) : landError ? `could not land the change \u2014 ${landError}` : resumeFailed ? RESUME_FAILED : stalled ? `session went silent for ${IDLE_OUTPUT_LIMIT_MINUTES} minutes${detail ? ` \u2014 ${detail}` : ""}` : timedOut ? `task timed out after ${timeoutMinutes} minutes` : code !== 0 ? `claude exited with code ${code}${detail ? ` \u2014 ${detail}` : ""}` : null;
           resolvePromise({
             outcome: cancelled ? "cancelled" : succeeded ? "succeeded" : "failed",
             errorMessage: succeeded || cancelled ? null : [deniedSummary, terminal].filter(Boolean).join(" \u2014 ") || `claude exited with code ${code}`,
@@ -2616,7 +2800,14 @@ ${line}`;
             // A denial is never retryable, even alongside a stall: nothing about
             // the grant changes between attempts, so all a retry buys is the
             // same refusal three times on the customer's subscription.
-            retryable: !succeeded && !cancelled && !timedOut && deniedTools.length === 0 && (resumeFailed || stalled || isRetryableError(lastErrorText))
+            retryable: !succeeded && !cancelled && !timedOut && deniedTools.length === 0 && // Like a denial: the entitlement does not change between
+            // attempts, so a retry buys the same refusal three times.
+            planLimit === null && // A landing failure IS worth another go, and it is cheap: the
+            // session's work is committed or still sitting in the worktree,
+            // so the retry re-enters a session that has nothing left to do
+            // and the daemon simply pushes again. A flaky `gh` or a network
+            // blip must not strand a finished slice.
+            (landError !== null || resumeFailed || stalled || isRetryableError(lastErrorText))
           });
         })();
       });
@@ -2626,7 +2817,7 @@ ${line}`;
     void (async () => {
       let handle;
       try {
-        handle = await ensureWorktree(repoRoot2, worktreeKey(task), null);
+        handle = await acquireWorkspace(repoRoot2, task, null, useWorktree);
       } catch (e) {
         resolvePromise({
           outcome: "failed",
@@ -2702,13 +2893,13 @@ ${line}`;
             if (buffer.length >= before) break;
           }
           const succeeded = code === 0 && !timedOut && !cancelled && !stalled;
-          if (succeeded) {
+          if (succeeded && useWorktree) {
             await removeWorktree(
               repoRoot2,
               worktree,
               (m) => log(`task ${task.id}: ${m}`)
             );
-          } else {
+          } else if (useWorktree) {
             log(`task ${task.id}: keeping worktree to resume from: ${worktree}`);
           }
           resolvePromise({
@@ -2741,10 +2932,10 @@ ${line}`;
     await sleep2(wait);
     outcome = await run(attempt);
   }
-  if (leaseLost) return;
+  if (leaseLost) return { outcome, reported: false };
   if (shutdown.forced && outcome.outcome !== "succeeded") {
     log(`task ${task.id}: abandoned on shutdown \u2014 the lease expires and it re-queues`);
-    return;
+    return { outcome, reported: false };
   }
   const done = await completeWorkerTask(api, task.id, {
     repoSlug: task.repoSlug,
@@ -2760,11 +2951,12 @@ ${line}`;
   });
   if (!done.ok) {
     log(`task ${task.id}: complete failed (${done.status}): ${done.error}`);
-    return;
+    return { outcome, reported: false };
   }
   log(
     `task ${task.id}: ${outcome.outcome}${outcome.prUrl ? ` \u2014 ${outcome.prUrl}` : ""}${outcome.errorMessage ? ` \u2014 ${outcome.errorMessage}` : ""}`
   );
+  return { outcome, reported: true };
 }
 function parseDaemonArgs(args2) {
   const opts = {};
@@ -2773,14 +2965,14 @@ function parseDaemonArgs(args2) {
   }
   return opts;
 }
-async function runDaemon(options) {
+async function prepareRunner(opts) {
   const config3 = resolveConfig();
   if (!config3.url) throw new Error("no server URL \u2014 run /kanon:setup or set KANON_URL");
   if (!config3.token) throw new Error("not signed in \u2014 run /kanon:setup or set KANON_API_TOKEN");
   const api = { url: config3.url, token: config3.token };
-  const cwd = options.repoPath ?? process.cwd();
+  const cwd = opts.repoPath ?? process.cwd();
   const repoRoot2 = await gitRoot(cwd) ?? cwd;
-  if (!existsSync5(join8(repoRoot2, ".git"))) {
+  if (!existsSync5(join9(repoRoot2, ".git"))) {
     throw new Error(`${repoRoot2} is not a git repository`);
   }
   const repoSlug = resolveConfig(process.env, repoRoot2).repoSlug;
@@ -2790,16 +2982,20 @@ async function runDaemon(options) {
     );
   }
   await preflight(repoRoot2);
-  const workerId = loadWorkerId();
+  const workerId = opts.workerId ?? loadWorkerId();
   let version2;
   try {
     version2 = pluginVersion(config3.pluginRoot);
   } catch {
   }
+  const cliJsPath = join9(config3.pluginRoot, "mcp-server", "dist", "cli.js");
+  return { api, repoRoot: repoRoot2, repoSlug, workerId, version: version2, cliJsPath };
+}
+async function runDaemon(options) {
+  const { api, repoRoot: repoRoot2, repoSlug, workerId, version: version2, cliJsPath } = await prepareRunner({ repoPath: options.repoPath });
   log(
     `worker ${workerId} serving ${repoSlug} from ${repoRoot2} (server: ${api.url}, concurrency ${MAX_CONCURRENT_TASKS})`
   );
-  const cliJsPath = join8(config3.pluginRoot, "mcp-server", "dist", "cli.js");
   const inFlight = /* @__PURE__ */ new Map();
   let stopping = false;
   const stop = (signal) => {
@@ -2846,7 +3042,7 @@ async function runDaemon(options) {
     }
     if (claim.task) {
       const t = claim.task;
-      const p = executeTask(api, workerId, repoRoot2, t, cliJsPath).catch(
+      const p = executeTask(api, workerId, repoRoot2, t, cliJsPath).then(() => void 0).catch(
         (e) => log(
           `task ${t.id}: executeTask threw \u2014 ${e instanceof Error ? e.message : e}`
         )
@@ -2862,14 +3058,104 @@ async function runDaemon(options) {
 }
 var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// src/daemon/run-task.ts
+var log2 = (msg2) => console.log(`[kanon-run-task ${(/* @__PURE__ */ new Date()).toISOString()}] ${msg2}`);
+function parseRunTaskArgs(args2) {
+  const opts = { useWorktree: true };
+  const value = (i) => {
+    const v = args2[i + 1];
+    return v && !v.startsWith("--") ? v : void 0;
+  };
+  for (let i = 0; i < args2.length; i++) {
+    const a = args2[i];
+    const v = value(i);
+    if (a === "--task" && v) opts.taskId = args2[++i];
+    else if (a === "--batch" && v) opts.batchId = args2[++i];
+    else if (a === "--repo" && v) opts.repoPath = args2[++i];
+    else if (a === "--worker-id" && v) opts.workerId = args2[++i];
+    else if (a === "--kind" && v) {
+      opts.kind = args2[++i];
+    } else if (a === "--no-worktree") opts.useWorktree = false;
+  }
+  return opts;
+}
+function exitFor(run) {
+  if (!run.reported) return 1;
+  return run.outcome.outcome === "failed" ? 1 : 0;
+}
+async function runTask(options) {
+  if (!options.taskId && !options.batchId) {
+    throw new Error("run-task needs --task <id> or --batch <id>");
+  }
+  if (options.taskId && options.batchId) {
+    throw new Error("run-task takes --task or --batch, not both");
+  }
+  const ctx = await prepareRunner({
+    repoPath: options.repoPath,
+    workerId: options.workerId
+  });
+  const claimInput = {
+    workerId: ctx.workerId,
+    repoSlug: ctx.repoSlug,
+    ...ctx.version ? { version: ctx.version } : {},
+    kind: options.kind ?? "ci",
+    supportedTypes: [...DAEMON_SUPPORTED_TASK_TYPES]
+  };
+  log2(
+    `runner ${ctx.workerId} serving ${ctx.repoSlug} from ${ctx.repoRoot} (server: ${ctx.api.url})`
+  );
+  return options.batchId ? drainBatch(ctx.api, ctx, options, claimInput, options.batchId) : runOne(ctx.api, ctx, options, claimInput, options.taskId);
+}
+async function runOne(api, ctx, options, claimInput, taskId) {
+  const claim = await claimTaskById(api, taskId, claimInput);
+  if (!claim.ok) {
+    if (claim.status === 409) {
+      log2(`task ${taskId}: already claimed by someone else \u2014 nothing to do`);
+      return 2;
+    }
+    throw new Error(`claim failed (${claim.status}): ${claim.error}`);
+  }
+  if (!claim.task) {
+    log2(`task ${taskId}: not claimable \u2014 nothing to do`);
+    return 2;
+  }
+  const run = await execute(api, ctx, options, claim.task);
+  return exitFor(run);
+}
+async function drainBatch(api, ctx, options, claimInput, batchId) {
+  let ran = 0;
+  let failed = 0;
+  for (; ; ) {
+    const claim = await claimNextInBatch(api, batchId, claimInput);
+    if (!claim.ok) {
+      throw new Error(`batch claim failed (${claim.status}): ${claim.error}`);
+    }
+    if (!claim.task) break;
+    ran += 1;
+    const run = await execute(api, ctx, options, claim.task);
+    if (exitFor(run) === 1) failed += 1;
+  }
+  if (ran === 0) {
+    log2(`batch ${batchId}: nothing to run \u2014 already drained`);
+    return 2;
+  }
+  log2(`batch ${batchId}: ran ${ran} task(s), ${failed} failed`);
+  return failed > 0 ? 1 : 0;
+}
+function execute(api, ctx, options, task) {
+  return executeTask(api, ctx.workerId, ctx.repoRoot, task, ctx.cliJsPath, {
+    useWorktree: options.useWorktree ?? true
+  });
+}
+
 // src/daemon/install.ts
-import { execFile as execFile4 } from "node:child_process";
-import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync8, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { execFile as execFile5 } from "node:child_process";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync9, rmSync as rmSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir2, platform } from "node:os";
-import { dirname as dirname3, join as join9 } from "node:path";
+import { dirname as dirname3, join as join10 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
-import { promisify as promisify4 } from "node:util";
-var execFileAsync3 = promisify4(execFile4);
+import { promisify as promisify5 } from "node:util";
+var execFileAsync4 = promisify5(execFile5);
 var labelFor = (repoSlug) => repoSlug.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
 function cliEntryPoint() {
   return fileURLToPath3(import.meta.url);
@@ -2879,9 +3165,9 @@ function xmlEscape(s) {
 }
 function planFor(repoRoot2, repoSlug) {
   const label = `com.kanon.worker.${labelFor(repoSlug)}`;
-  const logPath = join9(homedir2(), ".kanon", "logs", `worker-${labelFor(repoSlug)}.log`);
+  const logPath = join10(homedir2(), ".kanon", "logs", `worker-${labelFor(repoSlug)}.log`);
   if (platform() === "darwin") {
-    const unitPath = join9(homedir2(), "Library", "LaunchAgents", `${label}.plist`);
+    const unitPath = join10(homedir2(), "Library", "LaunchAgents", `${label}.plist`);
     return {
       kind: "launchd",
       label,
@@ -2896,7 +3182,7 @@ function planFor(repoRoot2, repoSlug) {
   return {
     kind: "systemd",
     label: unitName,
-    unitPath: join9(homedir2(), ".config", "systemd", "user", unitName),
+    unitPath: join10(homedir2(), ".config", "systemd", "user", unitName),
     logPath,
     loadCommand: `systemctl --user enable --now ${unitName}`,
     unloadCommand: `systemctl --user disable --now ${unitName}`,
@@ -2991,13 +3277,13 @@ var guiDomain = () => `gui/${process.getuid?.() ?? 0}`;
 async function readServiceStatus(plan) {
   try {
     if (plan.kind === "launchd") {
-      const { stdout: stdout2 } = await execFileAsync3("launchctl", [
+      const { stdout: stdout2 } = await execFileAsync4("launchctl", [
         "print",
         `${guiDomain()}/${plan.label}`
       ]);
       return parseLaunchdPrint(stdout2);
     }
-    const { stdout } = await execFileAsync3("systemctl", [
+    const { stdout } = await execFileAsync4("systemctl", [
       "--user",
       "show",
       plan.label,
@@ -3010,10 +3296,10 @@ async function readServiceStatus(plan) {
 }
 async function startService(plan) {
   if (plan.kind === "launchd") {
-    await execFileAsync3("launchctl", ["kickstart", "-p", `${guiDomain()}/${plan.label}`]);
+    await execFileAsync4("launchctl", ["kickstart", "-p", `${guiDomain()}/${plan.label}`]);
     return;
   }
-  await execFileAsync3("systemctl", ["--user", "restart", plan.label]);
+  await execFileAsync4("systemctl", ["--user", "restart", plan.label]);
 }
 var sleep3 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitForRunning(plan) {
@@ -3043,7 +3329,7 @@ async function bootstrapWithRetry(plan) {
   let last;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await execFileAsync3("launchctl", ["bootstrap", guiDomain(), plan.unitPath]);
+      await execFileAsync4("launchctl", ["bootstrap", guiDomain(), plan.unitPath]);
       return;
     } catch (e) {
       last = e;
@@ -3060,7 +3346,7 @@ async function loadLaunchd(plan, opts) {
   const action = launchdLoadAction(opts);
   if (action === "none") return;
   if (action === "reload") {
-    await execFileAsync3("launchctl", ["bootout", `${guiDomain()}/${plan.label}`]).catch(
+    await execFileAsync4("launchctl", ["bootout", `${guiDomain()}/${plan.label}`]).catch(
       () => void 0
       // "not loaded" is the harmless case.
     );
@@ -3069,9 +3355,9 @@ async function loadLaunchd(plan, opts) {
   await bootstrapWithRetry(plan);
 }
 async function loadSystemd(plan, unitChanged) {
-  await execFileAsync3("systemctl", ["--user", "daemon-reload"]);
-  await execFileAsync3("systemctl", ["--user", "enable", "--now", plan.label]);
-  if (unitChanged) await execFileAsync3("systemctl", ["--user", "restart", plan.label]);
+  await execFileAsync4("systemctl", ["--user", "daemon-reload"]);
+  await execFileAsync4("systemctl", ["--user", "enable", "--now", plan.label]);
+  if (unitChanged) await execFileAsync4("systemctl", ["--user", "restart", plan.label]);
 }
 async function installWorkerService(params) {
   const { repoRoot: repoRoot2, repoSlug, load } = params;
@@ -3083,7 +3369,7 @@ async function installWorkerService(params) {
   mkdirSync4(dirname3(plan.unitPath), { recursive: true });
   mkdirSync4(dirname3(plan.logPath), { recursive: true });
   const body = plan.kind === "launchd" ? launchdPlist(plan, repoRoot2, cli) : systemdUnit(plan, repoRoot2, cli);
-  const previous = existsSync6(plan.unitPath) ? readFileSync8(plan.unitPath, "utf8") : null;
+  const previous = existsSync6(plan.unitPath) ? readFileSync9(plan.unitPath, "utf8") : null;
   const unitChanged = previous !== body;
   writeFileSync4(plan.unitPath, body);
   const idle = {
@@ -3144,12 +3430,12 @@ async function verifyRunning(plan) {
   };
 }
 function diagnose(plan, status, crashLooping) {
-  const log2 = `see ${plan.logPath}`;
+  const log3 = `see ${plan.logPath}`;
   if (crashLooping) {
-    return `the worker starts and exits, and the service manager keeps respawning it \u2014 the usual causes are a revoked token (re-run /kanon:setup) or a failed preflight (\`gh auth status\`, \`claude --version\`); ${log2}`;
+    return `the worker starts and exits, and the service manager keeps respawning it \u2014 the usual causes are a revoked token (re-run /kanon:setup) or a failed preflight (\`gh auth status\`, \`claude --version\`); ${log3}`;
   }
   if (status.lastExitCode !== null && status.lastExitCode !== 0) {
-    return `the worker exited with code ${status.lastExitCode} \u2014 the usual causes are a revoked token (re-run /kanon:setup) or a failed preflight (\`gh auth status\`, \`claude --version\`); ${log2}`;
+    return `the worker exited with code ${status.lastExitCode} \u2014 the usual causes are a revoked token (re-run /kanon:setup) or a failed preflight (\`gh auth status\`, \`claude --version\`); ${log3}`;
   }
   if (status.state === null) {
     return `the service manager does not know ${plan.label} after loading it \u2014 start it with: ${plan.startCommand}`;
@@ -3161,24 +3447,24 @@ async function uninstallWorkerService(params) {
   let error51 = null;
   try {
     if (plan.kind === "launchd") {
-      await execFileAsync3("launchctl", [
+      await execFileAsync4("launchctl", [
         "bootout",
         `gui/${process.getuid?.() ?? 0}/${plan.label}`
       ]);
     } else {
-      await execFileAsync3("systemctl", ["--user", "disable", "--now", plan.label]);
+      await execFileAsync4("systemctl", ["--user", "disable", "--now", plan.label]);
     }
   } catch (e) {
     error51 = e instanceof Error ? e.message.split("\n")[0] : String(e);
   }
   const existed = existsSync6(plan.unitPath);
-  if (existed) rmSync3(plan.unitPath, { force: true });
+  if (existed) rmSync4(plan.unitPath, { force: true });
   return { removed: existed, unitPath: plan.unitPath, error: error51 };
 }
 
 // src/discover/apply-patch.ts
-import { existsSync as existsSync7, readFileSync as readFileSync9, writeFileSync as writeFileSync5 } from "node:fs";
-import { join as join10 } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync10, writeFileSync as writeFileSync5 } from "node:fs";
+import { join as join11 } from "node:path";
 
 // ../../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -3964,14 +4250,14 @@ function promiseAllObject(promisesObj) {
 }
 function randomString(length = 10) {
   const chars = "abcdefghijklmnopqrstuvwxyz";
-  let str = "";
+  let str2 = "";
   for (let i = 0; i < length; i++) {
-    str += chars[Math.floor(Math.random() * chars.length)];
+    str2 += chars[Math.floor(Math.random() * chars.length)];
   }
-  return str;
+  return str2;
 }
-function esc(str) {
-  return JSON.stringify(str);
+function esc(str2) {
+  return JSON.stringify(str2);
 }
 function slugify(input) {
   return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -4085,8 +4371,8 @@ var primitiveTypes = /* @__PURE__ */ new Set([
   "symbol",
   "undefined"
 ]);
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegex(str2) {
+  return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function clone(inst, def, params) {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
@@ -17895,6 +18181,9 @@ async function mapWithConcurrency(items, limit, fn, opts = {}) {
   return results;
 }
 
+// ../../../src/domain/worker/runner.ts
+var DISPATCH_UNCLAIMED_TIMEOUT_SECONDS = 15 * 60;
+
 // ../../../src/domain/billing/plan.ts
 var STARTER_FEATURES = [];
 var TEAM_FEATURES = [
@@ -19937,6 +20226,12 @@ var BundleEvidenceSchema = external_exports.strictObject({
   source: external_exports.enum(SIGNAL_SOURCES),
   summary: external_exports.string().min(1)
 });
+var BundleSignalSchema = external_exports.strictObject({
+  source: external_exports.enum(SIGNAL_SOURCES),
+  value: external_exports.string().min(1),
+  ref: external_exports.string(),
+  detail: external_exports.string().optional()
+});
 var BundleFeatureSchema = external_exports.strictObject({
   key: external_exports.string().min(1),
   name: external_exports.string().min(1),
@@ -19984,6 +20279,24 @@ var KanonBundleSchema = external_exports.strictObject({
   meta: BundleMetaSchema,
   screenGraph: ScreenGraphSchema,
   proposal: BundleProposalSchema,
+  /**
+   * The mechanical signals this producer harvested. OPTIONAL and evidence-
+   * only — nothing structural reads them — but their absence is why an
+   * ingested taxonomy used to be ranked blind: the plugin runs the SAME
+   * collectors client-side, and `/api/ingest` had no way to see them, so
+   * `RankTaxonomy` fell back to "ranking without a mechanical prior" while
+   * `DiscoverTaxonomy` (server-side) got the full six-list prior.
+   *
+   * RAW, not a producer-computed prior. The derivation stays in one place
+   * (`buildPrior`), so re-weighting relevance never needs a plugin release,
+   * and the wire carries an observation rather than a conclusion.
+   *
+   * The cap is a payload bound, not a policy: every collector is already
+   * internally capped (routes 1200, guards/modules 400, dirs 240, …), so a
+   * real harvest lands in the low thousands and hitting 8000 means a
+   * producer is inventing signals.
+   */
+  signals: external_exports.array(BundleSignalSchema).max(8e3).optional(),
   transcript: external_exports.string().max(2e5).optional()
 }).check((ctx) => {
   if (ctx.value.screenGraph.screens.length > 0) return;
@@ -20134,13 +20447,13 @@ function readJson2(path, what) {
     );
   }
   try {
-    return JSON.parse(readFileSync9(path, "utf8"));
+    return JSON.parse(readFileSync10(path, "utf8"));
   } catch (e) {
     throw new Error(`${what} at ${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 function applyPatchToRun(runDir) {
-  const draftRaw = readJson2(join10(runDir, "draft-proposal.json"), "draft-proposal.json");
+  const draftRaw = readJson2(join11(runDir, "draft-proposal.json"), "draft-proposal.json");
   const draftParsed = ProposalWireSchema.safeParse(draftRaw);
   if (!draftParsed.success) {
     return {
@@ -20148,7 +20461,7 @@ function applyPatchToRun(runDir) {
       error: `draft-proposal.json fails the proposal contract (a discover-collect bug \u2014 re-run it): ` + draftParsed.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")
     };
   }
-  const patchRaw = readJson2(join10(runDir, "patch.json"), "patch.json");
+  const patchRaw = readJson2(join11(runDir, "patch.json"), "patch.json");
   const patch = parsePatch(patchRaw);
   if (!patch.ok) {
     return {
@@ -20157,9 +20470,9 @@ function applyPatchToRun(runDir) {
     };
   }
   let knownRoutes;
-  const signalsPath = join10(runDir, "signals.json");
+  const signalsPath = join11(runDir, "signals.json");
   if (existsSync7(signalsPath)) {
-    const signals = JSON.parse(readFileSync9(signalsPath, "utf8"));
+    const signals = JSON.parse(readFileSync10(signalsPath, "utf8"));
     if (Array.isArray(signals.routes)) knownRoutes = new Set(signals.routes);
   }
   const applied = applyTaxonomyPatch(draftParsed.data, patch.value, { knownRoutes });
@@ -20179,7 +20492,7 @@ function applyPatchToRun(runDir) {
     };
   }
   const broken = violations(wireToShape(proposal));
-  const patchReportPath = join10(runDir, "patch-report.md");
+  const patchReportPath = join11(runDir, "patch-report.md");
   const reportLines = [
     `# Patch report`,
     "",
@@ -20192,7 +20505,7 @@ Edit patch.json to fix these and re-run apply-patch (ONE repair pass), or procee
     ""
   ];
   writeFileSync5(patchReportPath, reportLines.join("\n"));
-  const proposalPath = join10(runDir, "proposal.json");
+  const proposalPath = join11(runDir, "proposal.json");
   writeFileSync5(proposalPath, `${JSON.stringify(proposal, null, 2)}
 `);
   return {
@@ -20208,14 +20521,14 @@ Edit patch.json to fix these and re-run apply-patch (ONE repair pass), or procee
 
 // src/discover/collect.ts
 import { writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 
 // ../../../src/infrastructure/discovery/collect-dirs.ts
 import { relative as relative2, sep as sep2 } from "node:path";
 
 // ../../../src/infrastructure/parsing/walk.ts
 import { readdir } from "node:fs/promises";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 var SKIP_DIRS = /* @__PURE__ */ new Set([
   "node_modules",
   "vendor",
@@ -20252,7 +20565,7 @@ async function walkFiles(dir, ext) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const e of entries) {
     if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
-    const p = join11(dir, e.name);
+    const p = join12(dir, e.name);
     if (e.isDirectory()) out.push(...await walkFiles(p, exts));
     else if (exts.some((x) => e.name.endsWith(x))) out.push(p);
   }
@@ -20265,7 +20578,7 @@ async function walkSource(dir, ext, root = dir) {
   for (const e of entries) {
     if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
     if (NON_PRODUCT_DIRS.has(e.name.toLowerCase())) continue;
-    const p = join11(dir, e.name);
+    const p = join12(dir, e.name);
     if (e.isDirectory()) out.push(...await walkSource(p, exts, root));
     else if (exts.some((x) => e.name.endsWith(x)) && !TEST_FILE.test(e.name)) {
       out.push(p);
@@ -21023,7 +21336,7 @@ function dedup2(signals) {
 
 // ../../../src/infrastructure/discovery/collect-ownership.ts
 import { readFile as readFile6 } from "node:fs/promises";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var CANDIDATES = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"];
 var OwnershipCollector = class {
   constructor() {
@@ -21035,7 +21348,7 @@ var OwnershipCollector = class {
       let ref = "";
       for (const candidate of CANDIDATES) {
         try {
-          content = await readFile6(join12(localPath, candidate), "utf8");
+          content = await readFile6(join13(localPath, candidate), "utf8");
           ref = candidate;
           break;
         } catch {
@@ -21066,7 +21379,7 @@ var OwnershipCollector = class {
 
 // ../../../src/infrastructure/discovery/collect-product-docs.ts
 import { readFile as readFile7 } from "node:fs/promises";
-import { join as join13, relative as relative8, sep as sep8 } from "node:path";
+import { join as join14, relative as relative8, sep as sep8 } from "node:path";
 var README_NAMES = [
   "README.md",
   "readme.md",
@@ -21143,7 +21456,7 @@ var ProductDocsCollector = class {
     for (const name of README_NAMES) {
       let content;
       try {
-        content = await readFile7(join13(root, name), "utf8");
+        content = await readFile7(join14(root, name), "utf8");
       } catch {
         continue;
       }
@@ -21173,7 +21486,7 @@ var ProductDocsCollector = class {
     const out = [];
     for (const name of ["package.json", "composer.json"]) {
       try {
-        const raw = await readFile7(join13(root, name), "utf8");
+        const raw = await readFile7(join14(root, name), "utf8");
         const parsed = JSON.parse(raw);
         if (typeof parsed.description === "string" && parsed.description.trim()) {
           out.push({
@@ -21248,7 +21561,7 @@ var ProductDocsCollector = class {
 
 // ../../../src/infrastructure/discovery/collect-routes.ts
 import { readFile as readFile8 } from "node:fs/promises";
-import { join as join14, relative as relative9, sep as sep9 } from "node:path";
+import { join as join15, relative as relative9, sep as sep9 } from "node:path";
 var RouteCollector = class {
   constructor() {
     this.source = "route";
@@ -21285,7 +21598,7 @@ var RouteCollector = class {
   async railsRoutes(root) {
     let content;
     try {
-      content = await readFile8(join14(root, "config/routes.rb"), "utf8");
+      content = await readFile8(join15(root, "config/routes.rb"), "utf8");
       content = stripComments(content);
     } catch {
       return [];
@@ -21347,7 +21660,7 @@ function dedup3(signals) {
 
 // ../../../src/infrastructure/discovery/collect-schema.ts
 import { readFile as readFile9 } from "node:fs/promises";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 
 // ../../../src/infrastructure/facts/extract-prisma-entities.ts
 var MODEL_RE = /^model\s+(\w+)\s*\{/;
@@ -21523,7 +21836,7 @@ var SchemaCollector = class {
       const models = [];
       let schemaPath = "";
       for (const probe of SCHEMA_PROBES) {
-        const raw = await readOptional2(join15(localPath, probe.path));
+        const raw = await readOptional2(join16(localPath, probe.path));
         if (!raw) continue;
         schemaPath = probe.path;
         models.push(...probe.parse(raw));
@@ -21661,15 +21974,18 @@ async function collectDiscoverySignals(repoRoot2, runDir) {
   signals.push(...affinity);
   stats.affinity = affinity.length;
   const digest = digestSignals(signals, { perSection: 300, dirLines: 300 });
-  const digestPath = join16(runDir, "signals-digest.md");
+  const digestPath = join17(runDir, "signals-digest.md");
   writeFileSync6(digestPath, digest);
   const draft = compileDraftProposal(signals, expectations);
-  const draftPath = join16(runDir, "draft-proposal.json");
+  const draftPath = join17(runDir, "draft-proposal.json");
   writeFileSync6(draftPath, `${JSON.stringify(draft.proposal, null, 2)}
 `);
-  const draftReportPath = join16(runDir, "draft-report.md");
+  const draftReportPath = join17(runDir, "draft-report.md");
   writeFileSync6(draftReportPath, renderDraftReport(draft.report));
-  const signalsPath = join16(runDir, "signals.json");
+  const rawSignalsPath = join17(runDir, "signals-raw.json");
+  writeFileSync6(rawSignalsPath, `${JSON.stringify(signals)}
+`);
+  const signalsPath = join17(runDir, "signals.json");
   writeFileSync6(
     signalsPath,
     `${JSON.stringify(
@@ -21693,6 +22009,7 @@ async function collectDiscoverySignals(repoRoot2, runDir) {
   return {
     digestPath,
     signalsPath,
+    rawSignalsPath,
     draftPath,
     draftReportPath,
     stats,
@@ -21707,8 +22024,8 @@ async function collectDiscoverySignals(repoRoot2, runDir) {
 }
 
 // src/scan/assemble-guide.ts
-import { existsSync as existsSync8, readFileSync as readFileSync10, readdirSync as readdirSync3, writeFileSync as writeFileSync7 } from "node:fs";
-import { join as join17 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync11, readdirSync as readdirSync3, writeFileSync as writeFileSync7 } from "node:fs";
+import { join as join18 } from "node:path";
 
 // node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
 var external_exports2 = {};
@@ -21784,7 +22101,7 @@ __export(external_exports2, {
   intersection: () => intersectionType,
   isAborted: () => isAborted,
   isAsync: () => isAsync,
-  isDirty: () => isDirty,
+  isDirty: () => isDirty2,
   isValid: () => isValid,
   late: () => late,
   lazy: () => lazyType,
@@ -22292,7 +22609,7 @@ var INVALID = Object.freeze({
 var DIRTY = (value) => ({ status: "dirty", value });
 var OK = (value) => ({ status: "valid", value });
 var isAborted = (x) => x.status === "aborted";
-var isDirty = (x) => x.status === "dirty";
+var isDirty2 = (x) => x.status === "dirty";
 var isValid = (x) => x.status === "valid";
 var isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
 
@@ -24666,7 +24983,7 @@ var ZodIntersection2 = class extends ZodType2 {
         });
         return INVALID;
       }
-      if (isDirty(parsedLeft) || isDirty(parsedRight)) {
+      if (isDirty2(parsedLeft) || isDirty2(parsedRight)) {
         status.dirty();
       }
       return { status: status.value, value: merged.data };
@@ -26441,10 +26758,10 @@ function parseArtifact(schema, artifact, raw) {
   return parsed.data;
 }
 function readJson3(runDir, name) {
-  const path = join17(runDir, name);
+  const path = join18(runDir, name);
   if (!existsSync8(path)) throw new GateError(`missing ${name} in the run dir`);
   try {
-    return JSON.parse(readFileSync10(path, "utf8"));
+    return JSON.parse(readFileSync11(path, "utf8"));
   } catch (e) {
     throw new GateError(
       `${name} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`
@@ -26452,9 +26769,9 @@ function readJson3(runDir, name) {
   }
 }
 function readJsonlLines(runDir, name) {
-  const path = join17(runDir, name);
+  const path = join18(runDir, name);
   if (!existsSync8(path)) return [];
-  return readFileSync10(path, "utf8").split("\n").map((l) => l.trim()).filter((l) => l.length > 0).map((l, i) => {
+  return readFileSync11(path, "utf8").split("\n").map((l) => l.trim()).filter((l) => l.length > 0).map((l, i) => {
     try {
       return JSON.parse(l);
     } catch {
@@ -26465,7 +26782,7 @@ function readJsonlLines(runDir, name) {
 function readReadPaths(runDir, aspectKey) {
   const out = /* @__PURE__ */ new Set();
   const sources = ["readlog.jsonl"];
-  if (aspectKey) sources.push(join17("readlog", `${aspectKey}.jsonl`));
+  if (aspectKey) sources.push(join18("readlog", `${aspectKey}.jsonl`));
   for (const source of sources) {
     for (const line of readJsonlLines(runDir, source)) {
       const parsed = ReadlogLineSchema.safeParse(line);
@@ -26484,7 +26801,7 @@ function readClaims(runDir, aspectKey) {
     { name: "claims.jsonl", label: "" }
   ];
   if (aspectKey) {
-    const rel = join17("claims", `${aspectKey}.jsonl`);
+    const rel = join18("claims", `${aspectKey}.jsonl`);
     sources.push({ name: rel, label: `${rel} ` });
   }
   for (const { name, label } of sources) {
@@ -26632,7 +26949,7 @@ function groundDive(dive, validRuleKeys, anchorUniverse) {
 function checkAspects(runDir) {
   const { resolved: resolved2, unassigned, unassignedEntryPoints, splits } = resolveAspects(runDir);
   writeFileSync7(
-    join17(runDir, "aspects.resolved.json"),
+    join18(runDir, "aspects.resolved.json"),
     JSON.stringify(resolved2, null, 2)
   );
   const overCap = resolved2.length > MAX_ASPECTS;
@@ -26670,7 +26987,7 @@ function checkAspects(runDir) {
   };
 }
 function loadResolvedAspects(runDir) {
-  if (existsSync8(join17(runDir, "aspects.resolved.json"))) {
+  if (existsSync8(join18(runDir, "aspects.resolved.json"))) {
     return z_parseResolved(readJson3(runDir, "aspects.resolved.json"));
   }
   return resolveAspects(runDir).resolved;
@@ -26695,7 +27012,7 @@ function checkDive(runDir, aspectKey) {
   const dive = parseArtifact(
     RunDiveSchema,
     "dive",
-    readJson3(runDir, join17("dives", `${aspectKey}.json`))
+    readJson3(runDir, join18("dives", `${aspectKey}.json`))
   );
   if (dive.aspectKey !== aspectKey) {
     throw new GateError(
@@ -26759,9 +27076,9 @@ function checkDive(runDir, aspectKey) {
   };
 }
 function listAspectJsonl(runDir, subdir) {
-  const dir = join17(runDir, subdir);
+  const dir = join18(runDir, subdir);
   if (!existsSync8(dir)) return [];
-  return readdirSync3(dir).filter((f) => f.endsWith(".jsonl")).sort().map((f) => join17(subdir, f));
+  return readdirSync3(dir).filter((f) => f.endsWith(".jsonl")).sort().map((f) => join18(subdir, f));
 }
 function checkMerge(runDir) {
   const claimFiles = listAspectJsonl(runDir, "claims");
@@ -26805,7 +27122,7 @@ function checkMerge(runDir) {
   }
   const mergedClaims = [...byKey.values()];
   writeFileSync7(
-    join17(runDir, "claims.jsonl"),
+    join18(runDir, "claims.jsonl"),
     mergedClaims.map((c) => JSON.stringify(c)).join("\n")
   );
   const readPaths = /* @__PURE__ */ new Set();
@@ -26818,7 +27135,7 @@ function checkMerge(runDir) {
   }
   const mergedReadlog = [...readPaths];
   writeFileSync7(
-    join17(runDir, "readlog.jsonl"),
+    join18(runDir, "readlog.jsonl"),
     mergedReadlog.map((p) => JSON.stringify(p)).join("\n")
   );
   return {
@@ -26891,12 +27208,12 @@ function detectStatusSignals(runDir) {
   } catch {
   }
   try {
-    const dir = join17(runDir, "dives");
+    const dir = join18(runDir, "dives");
     if (existsSync8(dir)) {
       for (const name of readdirSync3(dir).filter((n) => n.endsWith(".json")).sort()) {
         try {
           const parsed = RunDiveSchema.safeParse(
-            readJson3(runDir, join17("dives", name))
+            readJson3(runDir, join18("dives", name))
           );
           if (parsed.success && parsed.data.stateMachine) {
             signals.push(
@@ -27130,7 +27447,7 @@ function checkFull(params) {
   const validRuleKeys = new Set(claims.byKey.keys());
   const anchorUniverse = /* @__PURE__ */ new Set([...read, ...closure]);
   for (const aspect of resolved2) {
-    const path = join17(runDir, "dives", `${aspect.key}.json`);
+    const path = join18(runDir, "dives", `${aspect.key}.json`);
     if (!existsSync8(path)) {
       errors.push(`missing dive for aspect "${aspect.key}"`);
       continue;
@@ -27138,7 +27455,7 @@ function checkFull(params) {
     const dive = parseArtifact(
       RunDiveSchema,
       "dive",
-      readJson3(runDir, join17("dives", `${aspect.key}.json`))
+      readJson3(runDir, join18("dives", `${aspect.key}.json`))
     );
     dives.push(dive);
     const g = groundDive(dive, validRuleKeys, anchorUniverse);
@@ -27339,13 +27656,13 @@ function checkFull(params) {
   }
   const fatal = errors.length > 0;
   if (!fatal) {
-    writeFileSync7(join17(runDir, "guide-bundle.json"), JSON.stringify(bundle, null, 2));
+    writeFileSync7(join18(runDir, "guide-bundle.json"), JSON.stringify(bundle, null, 2));
   }
   return {
     check: "full",
     ok: !fatal,
     fatal,
-    bundlePath: fatal ? null : join17(runDir, "guide-bundle.json"),
+    bundlePath: fatal ? null : join18(runDir, "guide-bundle.json"),
     errors,
     warnings,
     schemaErrors,
@@ -27364,7 +27681,7 @@ function checkFull(params) {
 }
 function loadGuideSchema(pluginRoot) {
   return JSON.parse(
-    readFileSync10(join17(pluginRoot, "schemas", "guide-bundle.schema.json"), "utf8")
+    readFileSync11(join18(pluginRoot, "schemas", "guide-bundle.schema.json"), "utf8")
   );
 }
 function checkSchema(artifact) {
@@ -27439,11 +27756,11 @@ function assembleGuide(params) {
 
 // src/scan/select.ts
 import { readdir as readdir2 } from "node:fs/promises";
-import { join as join20, relative as relative10 } from "node:path";
+import { join as join21, relative as relative10 } from "node:path";
 
 // src/scan/graph.ts
 import { readFile as readFile11 } from "node:fs/promises";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 
 // ../../../src/infrastructure/parsing/build-import-graph.ts
 import { posix } from "node:path";
@@ -27690,7 +28007,7 @@ function extractTsSymbols(source, path, moduleKey, isEntryPoint) {
 
 // ../../../src/infrastructure/parsing/tsconfig-paths.ts
 import { readFile as readFile10 } from "node:fs/promises";
-import { join as join18 } from "node:path";
+import { join as join19 } from "node:path";
 var CANDIDATES2 = ["tsconfig.base.json", "tsconfig.json"];
 function stripJsonComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
@@ -27700,7 +28017,7 @@ async function loadPathAliases(localPath) {
   for (const name of CANDIDATES2) {
     let raw;
     try {
-      raw = await readFile10(join18(localPath, name), "utf8");
+      raw = await readFile10(join19(localPath, name), "utf8");
     } catch {
       continue;
     }
@@ -27739,7 +28056,7 @@ async function contentHashFor(graph, relPath) {
   const cached2 = graph.sources.get(relPath);
   if (cached2 !== void 0) return hashSource(cached2);
   try {
-    return hashSource(await readFile11(join19(graph.repoRoot, relPath), "utf8"));
+    return hashSource(await readFile11(join20(graph.repoRoot, relPath), "utf8"));
   } catch {
     return "unreadable";
   }
@@ -27750,7 +28067,7 @@ async function buildScanGraph(repoRoot2, allFiles) {
   await Promise.all(
     tsFiles.map(async (rel) => {
       try {
-        sources.set(rel, await readFile11(join19(repoRoot2, rel), "utf8"));
+        sources.set(rel, await readFile11(join20(repoRoot2, rel), "utf8"));
       } catch {
       }
     })
@@ -27833,7 +28150,7 @@ async function walkAll(root, dir, out) {
     if (e.name.startsWith(".") && e.name !== ".") {
       if (WALK_SKIP.has(e.name)) continue;
     }
-    const full = join20(dir, e.name);
+    const full = join21(dir, e.name);
     if (e.isDirectory()) {
       if (WALK_SKIP.has(e.name)) continue;
       await walkAll(root, full, out);
@@ -27939,11 +28256,11 @@ async function buildSelectedFiles(graph, paths, seedSet, entryPoints, prunedSet,
 
 // src/scan/facts.ts
 import { writeFile } from "node:fs/promises";
-import { join as join22 } from "node:path";
+import { join as join23 } from "node:path";
 
 // ../../../src/infrastructure/facts/collect-facts.ts
 import { readFile as readFile12, readdir as readdir3, stat } from "node:fs/promises";
-import { join as join21 } from "node:path";
+import { join as join22 } from "node:path";
 
 // ../../../src/infrastructure/facts/extract-seed-enums.ts
 var INSERT_RE = /INSERT INTO\s+"?(?:public"?\s*\.\s*)?"?(\w+)"?\s*\(([^)]*)\)\s*VALUES\s*((?:[^;']|'(?:[^']|'')*')*);/gi;
@@ -28785,7 +29102,7 @@ var StackFactCollector = class {
     facts.push(...routeFacts);
     const schemaSources = [];
     for (const probe of SCHEMA_PROBES2) {
-      const raw = await readOptional3(join21(input.localPath, probe.path));
+      const raw = await readOptional3(join22(input.localPath, probe.path));
       if (raw) schemaSources.push({ path: probe.path, models: probe.parse(raw) });
     }
     const allModels = schemaSources.flatMap((s) => s.models);
@@ -28896,7 +29213,7 @@ var StackFactCollector = class {
     };
     const seenRoutines = /* @__PURE__ */ new Set();
     for (const rel of await probeCronFiles(input.localPath)) {
-      const yaml = await readOptional3(join21(input.localPath, rel));
+      const yaml = await readOptional3(join22(input.localPath, rel));
       if (!yaml) continue;
       for (const fact of cronRoutineFacts(rel, yaml, isRelevant, PERSIST_CAP)) {
         if (seenRoutines.has(fact.key)) continue;
@@ -29038,7 +29355,7 @@ async function readSources(root, files) {
   const out = /* @__PURE__ */ new Map();
   for (const rel of files) {
     try {
-      const abs = join21(root, rel);
+      const abs = join22(root, rel);
       const s = await stat(abs);
       if (s.size > MAX_FILE_BYTES) continue;
       out.set(rel, await readFile12(abs, "utf8"));
@@ -29059,7 +29376,7 @@ async function probeCronFiles(root) {
   for (const dir of CRON_PROBE_DIRS) {
     let entries = [];
     try {
-      entries = await readdir3(join21(root, dir));
+      entries = await readdir3(join22(root, dir));
     } catch {
       continue;
     }
@@ -29080,7 +29397,7 @@ async function readSeedSql(root, tables) {
   for (const dir of SEED_SQL_DIRS) {
     let paths = [];
     try {
-      paths = await walkFiles(join21(root, dir), ".sql");
+      paths = await walkFiles(join22(root, dir), ".sql");
     } catch {
       continue;
     }
@@ -29110,7 +29427,7 @@ async function collectScanFacts(params) {
   const summary = summarizeFacts(facts);
   if (params.runDir) {
     await writeFile(
-      join22(params.runDir, "facts.json"),
+      join23(params.runDir, "facts.json"),
       JSON.stringify(facts, null, 2)
     );
   }
@@ -29119,7 +29436,7 @@ async function collectScanFacts(params) {
 
 // src/scan/draft-guide.ts
 async function draftGuidesForRepo(params) {
-  const { repoRoot: repoRoot2, api, repoSlug, log: log2 } = params;
+  const { repoRoot: repoRoot2, api, repoSlug, log: log3 } = params;
   const taxonomy = await getTaxonomy(api, repoSlug, "full");
   if (!taxonomy.ok) {
     return {
@@ -29141,13 +29458,13 @@ async function draftGuidesForRepo(params) {
     if (params.only && params.only !== key) continue;
     const globs = n.boundary?.globs ?? [];
     if (globs.length === 0) {
-      log2(`\u23ED ${key} \xB7 no boundary \u2014 run /kanon:discover to derive one`);
+      log3(`\u23ED ${key} \xB7 no boundary \u2014 run /kanon:discover to derive one`);
       continue;
     }
     candidates.push({ node: n, domainKey: n.parentKey, globs });
   }
   if (candidates.length === 0) {
-    log2(
+    log3(
       params.only ? `nothing to draft \u2014 ${params.only} not found, already guided, or boundary-less` : "nothing to draft \u2014 every approved feature has a guide or no boundary"
     );
     return { pushed: 0, skipped: 0, failed: 0, fatal: null };
@@ -29186,7 +29503,7 @@ async function draftGuidesForRepo(params) {
       });
       if (selected.files.length === 0) {
         skipped++;
-        log2(`\u23ED ${key} \xB7 boundary matched no files \u2014 fix the globs on review`);
+        log3(`\u23ED ${key} \xB7 boundary matched no files \u2014 fix the globs on review`);
         continue;
       }
       const { facts } = await collectScanFacts({
@@ -29219,7 +29536,7 @@ async function draftGuidesForRepo(params) {
       if (!valid.valid) {
         failed++;
         const first = valid.errors[0];
-        log2(
+        log3(
           `\u274C ${key} \xB7 draft failed schema validation (${valid.errors.length} issues${first ? `; first: ${first.instanceLocation} ${first.error}` : ""})`
         );
         continue;
@@ -29227,24 +29544,24 @@ async function draftGuidesForRepo(params) {
       const r = await pushGuide(api, bundle, repoSlug, { mode: "draft" });
       if (!r.ok) {
         failed++;
-        log2(`\u274C ${key} \xB7 push failed (${r.status}): ${r.error}`);
+        log3(`\u274C ${key} \xB7 push failed (${r.status}): ${r.error}`);
         continue;
       }
       if (r.skipped) {
         skipped++;
-        log2(`\u23ED ${key} \xB7 a real guide already exists \u2014 draft not needed`);
+        log3(`\u23ED ${key} \xB7 a real guide already exists \u2014 draft not needed`);
       } else {
         pushed++;
-        log2(`\u2713 ${key} \xB7 ${facts.length} facts \xB7 fact sheet pushed`);
+        log3(`\u2713 ${key} \xB7 ${facts.length} facts \xB7 fact sheet pushed`);
       }
     } catch (e) {
       failed++;
-      log2(
+      log3(
         `\u274C ${key} \xB7 ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`
       );
     }
   }
-  log2(
+  log3(
     `drafts done \u2014 ${pushed} pushed \xB7 ${skipped} skipped \xB7 ${failed} failed (of ${candidates.length})`
   );
   return { pushed, skipped, failed, fatal: null };
@@ -29428,8 +29745,8 @@ async function whoamiDetailed(deps) {
 }
 
 // src/validate.ts
-import { readFileSync as readFileSync11 } from "node:fs";
-import { join as join23 } from "node:path";
+import { readFileSync as readFileSync12 } from "node:fs";
+import { join as join24 } from "node:path";
 function boundaryGlobWarnings(bundle) {
   const b = bundle ?? {};
   const out = [];
@@ -29462,7 +29779,7 @@ function bundleStats(bundle, bytes) {
 }
 function loadSchema2(pluginRoot) {
   return JSON.parse(
-    readFileSync11(join23(pluginRoot, "schemas", "bundle.schema.json"), "utf8")
+    readFileSync12(join24(pluginRoot, "schemas", "bundle.schema.json"), "utf8")
   );
 }
 function validateBundle(bundle, schema, bytes) {
@@ -29485,7 +29802,7 @@ function validateBundle(bundle, schema, bytes) {
   return { valid: result.valid, errors, warnings, summary, stats };
 }
 function validateBundleFile(path, pluginRoot) {
-  const raw = readFileSync11(path, "utf8");
+  const raw = readFileSync12(path, "utf8");
   let bundle;
   try {
     bundle = JSON.parse(raw);
@@ -29644,10 +29961,10 @@ switch (command) {
       files: r.files,
       pruned: r.pruned
     };
-    writeFileSync8(join24(dir, "files.json"), JSON.stringify(filesJson, null, 2));
+    writeFileSync8(join25(dir, "files.json"), JSON.stringify(filesJson, null, 2));
     console.log(
       JSON.stringify(
-        { wrote: join24(dir, "files.json"), language: r.language, counts: r.counts },
+        { wrote: join25(dir, "files.json"), language: r.language, counts: r.counts },
         null,
         2
       )
@@ -29657,9 +29974,9 @@ switch (command) {
   case "collect-facts": {
     const runDir = args[0] ?? fail2("usage: cli.js collect-facts <runDir>");
     const dir = resolve3(runDir);
-    const filesPath = join24(dir, "files.json");
+    const filesPath = join25(dir, "files.json");
     if (!existsSync9(filesPath)) fail2("no files.json \u2014 run select-files first");
-    const filesJson = FilesJsonSchema.parse(JSON.parse(readFileSync12(filesPath, "utf8")));
+    const filesJson = FilesJsonSchema.parse(JSON.parse(readFileSync13(filesPath, "utf8")));
     const { facts } = await collectScanFacts({
       repoRoot: await repoRoot(),
       closureFiles: filesJson.files.map((f) => f.path),
@@ -29673,7 +29990,7 @@ switch (command) {
       })),
       runDir: dir
     });
-    console.log(JSON.stringify({ wrote: join24(dir, "facts.json"), factCount: facts.length }, null, 2));
+    console.log(JSON.stringify({ wrote: join25(dir, "facts.json"), factCount: facts.length }, null, 2));
     break;
   }
   case "assemble-guide": {
@@ -29711,7 +30028,7 @@ switch (command) {
     const path = args[0] ?? fail2("usage: cli.js push-guide <guide-bundle.json> [repoSlug]");
     const bundlePath = resolve3(path);
     if (!existsSync9(bundlePath)) fail2(`no guide bundle at ${bundlePath}`);
-    const bundle = JSON.parse(readFileSync12(bundlePath, "utf8"));
+    const bundle = JSON.parse(readFileSync13(bundlePath, "utf8"));
     const slug = args[1] ?? bundle.meta?.repoSlug ?? config2.repoSlug;
     if (!slug) fail2("no repoSlug \u2014 pass one or set it in the bundle/config");
     const r = await pushGuide(apiConfigOrFail(), bundle, slug);
@@ -29782,6 +30099,15 @@ switch (command) {
     }
     break;
   }
+  case "run-task": {
+    try {
+      const code = await runTask(parseRunTaskArgs(args));
+      process.exit(code);
+    } catch (e) {
+      fail2(e instanceof Error ? e.message : String(e));
+    }
+    break;
+  }
   case "worker-install": {
     const root = await repoRoot();
     const slug = resolveConfig(process.env, root).repoSlug;
@@ -29821,6 +30147,6 @@ load it with: ${result.loadCommand}`);
   }
   default:
     fail2(
-      "usage: cli.js <validate|assemble|setup-begin|setup-poll|whoami|discover-collect|apply-patch|select-files|collect-facts|assemble-guide|draft-guide|push-guide|push-tests|coverage-merge|daemon|worker-install|worker-uninstall> \u2026"
+      "usage: cli.js <validate|assemble|setup-begin|setup-poll|whoami|discover-collect|apply-patch|select-files|collect-facts|assemble-guide|draft-guide|push-guide|push-tests|coverage-merge|daemon|run-task|worker-install|worker-uninstall> \u2026"
     );
 }

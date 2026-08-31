@@ -11,6 +11,7 @@ screens/NNN-<slug>.json# one file per visited screen, written immediately
 transitions.jsonl      # append-only: one {fromUrl, action, toUrl} per line
 signals-digest.md      # written by discover-collect — the evidence base
 signals.json           # written by discover-collect — stats, expectations, routes
+signals-raw.json       # written by discover-collect — the raw harvest, for assemble (never read it)
 draft-proposal.json    # written by discover-collect — the draft you PATCH
 draft-report.md        # written by discover-collect — usable verdict + gaps
 patch.json             # your edit script (collector mode — you write this)
