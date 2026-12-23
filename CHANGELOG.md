@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.34.0 — 2026-12-23
+
+**A worker stays with its pull request until it is merged.** When the checks
+fail, a reviewer asks for changes, or the branch falls into conflict, Kanon
+starts another run on the same branch, and the worker pushes the fix. Update the
+server first: an older one never sends these runs.
+
+- **Follow-up runs.** `/kanon:work` takes `--followup` with one of four reasons:
+  the checks failed, a review asked for changes, the branch conflicts with the
+  base, or somebody wrote to the agent. It works on the open pull request and
+  never opens a second one.
+- **`kanon_get_brief`.** A run asks Kanon what it is about: the ticket, the
+  rules it touches, the failed checks with the end of their logs, the review.
+  None of that text goes on the command line.
+- **The discussion counts too.** When the work was delegated in Linear, the brief
+  carries the issue's comments and the team's own guidance for agents.
+- **An agent can ask.** When it needs an answer it stops and leaves the question
+  in the app, instead of guessing.
+- **Nobody's commits are lost.** The worker picks up what people push to its
+  branch, never forces a push, and stops when both sides have moved.
+- **Fixed: a change could not be run in GitHub Actions.** The job stayed on the
+  default branch and had no git identity, so nothing could be committed or
+  pushed.
+- **Fixed: a run that mentioned another pull request** reported that one as its
+  own and never pushed its work.
+- **Fixed: the next slice could start without the one just merged**, because the
+  worker had fetched moments earlier.
+- **Fixed: `.kanon/` files no longer end up in a pull request** in repositories
+  that do not ignore that folder.
+
 ## 0.33.1 — 2026-12-23
 
 **`/kanon:work` reads what kind of work a change is instead of guessing it from

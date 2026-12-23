@@ -180,6 +180,7 @@ async function pushTests(config3, coverage, repoSlug) {
 }
 var DAEMON_SUPPORTED_TASK_TYPES = [
   "work_change",
+  "work_followup",
   "discover",
   "scan",
   "draft_guides"
@@ -2238,57 +2239,102 @@ async function describeInherited(dir, base) {
   }
   return parts.length > 0 ? parts.join(", ") : null;
 }
-function ensureWorktree(repoRoot2, key, branch) {
-  return withRepoLock(repoRoot2, () => ensureWorktreeUnlocked(repoRoot2, key, branch));
+function ensureWorktree(repoRoot2, key, branch, opts = {}) {
+  return withRepoLock(
+    repoRoot2,
+    () => ensureWorktreeUnlocked(repoRoot2, key, branch, opts)
+  );
 }
-async function ensureWorktreeUnlocked(repoRoot2, key, branch) {
+function ensureBranch(repoRoot2, branch, opts = {}) {
+  return withRepoLock(repoRoot2, async () => {
+    await fetchOrigin(repoRoot2, opts.fresh ?? false);
+    await attachBranch(repoRoot2, branch, await defaultBranch(repoRoot2), opts);
+  });
+}
+async function fetchOrigin(repoRoot2, fresh) {
+  if (!fresh && Date.now() - (lastFetchAt.get(repoRoot2) ?? 0) < FETCH_TTL_MS) {
+    return;
+  }
+  await git2(repoRoot2, ["fetch", "origin", "--prune"]);
+  lastFetchAt.set(repoRoot2, Date.now());
+}
+var succeeds = (cwd, args2) => git2(cwd, args2).then(
+  () => true,
+  () => false
+);
+var refExists = (cwd, ref) => succeeds(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+var isAncestor = (cwd, a, b) => succeeds(cwd, ["merge-base", "--is-ancestor", a, b]);
+async function attachBranch(dir, branch, base, opts) {
+  const remote = `origin/${branch}`;
+  const onRemote = await refExists(dir, `refs/remotes/${remote}`);
+  if (opts.mustExist && !onRemote) {
+    throw new Error(`${branch} is not on GitHub any more`);
+  }
+  const head = await git2(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (head !== branch) {
+    const edits = await git2(dir, ["status", "--porcelain", "--untracked-files=no"]);
+    if (edits.length > 0) {
+      throw new Error(
+        `${dir} is on ${head}, not ${branch}, and has uncommitted edits \u2014 commit or remove them first`
+      );
+    }
+    await git2(
+      dir,
+      await refExists(dir, `refs/heads/${branch}`) ? ["checkout", branch] : ["checkout", "--no-track", "-b", branch, onRemote ? remote : `origin/${base}`]
+    );
+  }
+  if (!onRemote || await isAncestor(dir, remote, "HEAD")) return;
+  if (!await isAncestor(dir, "HEAD", remote)) {
+    throw new Error(
+      `diverged: ${branch} has commits in ${dir} that were never pushed, and different ones on GitHub`
+    );
+  }
+  await git2(dir, ["merge", "--ff-only", remote]);
+}
+var isMerging = (dir) => refExists(dir, "MERGE_HEAD");
+async function mergeBase(dir, base) {
+  if (await isMerging(dir)) return;
+  if (await isAncestor(dir, `origin/${base}`, "HEAD")) return;
+  try {
+    await git2(dir, ["merge", "--no-ff", "--no-commit", `origin/${base}`]);
+  } catch (e) {
+    if (!await isMerging(dir)) throw e;
+  }
+}
+async function ensureWorktreeUnlocked(repoRoot2, key, branch, opts) {
   const dir = worktreePath(repoRoot2, key);
   try {
     await git2(repoRoot2, ["worktree", "prune"]);
   } catch {
   }
-  if (Date.now() - (lastFetchAt.get(repoRoot2) ?? 0) >= FETCH_TTL_MS) {
-    await git2(repoRoot2, ["fetch", "origin", "--prune"]);
-    lastFetchAt.set(repoRoot2, Date.now());
-  }
+  await fetchOrigin(repoRoot2, opts.fresh ?? false);
   const base = await defaultBranch(repoRoot2);
   let registered = await registeredWorktrees(repoRoot2);
-  if (!registered.has(dir) && existsSync4(dir)) {
+  if (!registered.has(resolved(dir)) && existsSync4(dir)) {
     try {
       await git2(repoRoot2, ["worktree", "repair", dir]);
       registered = await registeredWorktrees(repoRoot2);
     } catch (e) {
       throw new Error(`worktree ${dir} exists but git does not track it: ${firstLine(e)}`);
     }
-    if (!registered.has(dir)) {
+    if (!registered.has(resolved(dir))) {
       throw new Error(
         `worktree ${dir} exists but git does not track it \u2014 inspect it, then remove it to start clean`
       );
     }
   }
-  if (registered.has(dir)) {
-    if (branch !== null) {
-      const head = await git2(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
-      if (head !== branch) {
-        try {
-          await git2(dir, ["checkout", branch]);
-        } catch (e) {
-          throw new Error(
-            `worktree ${dir} is on ${head}, not ${branch}, and could not switch: ${firstLine(e)}`
-          );
-        }
-      }
-    }
+  if (registered.has(resolved(dir))) {
+    if (branch !== null) await attachBranch(dir, branch, base, opts);
     return { dir, reused: true, inherited: await describeInherited(dir, base) };
   }
-  if (branch === null) {
-    await git2(repoRoot2, ["worktree", "add", "--detach", dir, `origin/${base}`]);
-    return { dir, reused: false, inherited: null };
-  }
-  try {
-    await git2(repoRoot2, ["worktree", "add", dir, "-b", branch, `origin/${base}`]);
-  } catch {
-    await git2(repoRoot2, ["worktree", "add", dir, branch]);
+  await git2(repoRoot2, ["worktree", "add", "--detach", dir, `origin/${base}`]);
+  if (branch !== null) {
+    try {
+      await attachBranch(dir, branch, base, opts);
+    } catch (e) {
+      await succeeds(repoRoot2, ["worktree", "remove", "--force", dir]);
+      throw e;
+    }
   }
   return { dir, reused: false, inherited: null };
 }
@@ -2306,7 +2352,12 @@ async function defaultBranch(repoRoot2) {
     const ref = await git2(repoRoot2, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
     return ref.replace(/^origin\//, "");
   } catch {
-    return "main";
+    try {
+      const out = await git2(repoRoot2, ["ls-remote", "--symref", "origin", "HEAD"]);
+      return /^ref: refs\/heads\/(\S+)/.exec(out)?.[1] ?? "main";
+    } catch {
+      return "main";
+    }
   }
 }
 
@@ -2339,12 +2390,27 @@ function readHandoff(worktree) {
   if (!commitMessage || !prTitle || !prBody) return null;
   return { commitMessage, prTitle, prBody, draft: o.draft !== false };
 }
+var NOTE_MAX = 2e3;
+function readFollowUpHandoff(worktree) {
+  try {
+    const o = JSON.parse(
+      readFileSync7(join8(worktree, HANDOFF_FILE), "utf8")
+    );
+    return {
+      commitMessage: str(o?.commitMessage),
+      note: str(o?.note)?.slice(0, NOTE_MAX) ?? null
+    };
+  } catch {
+    return { commitMessage: null, note: null };
+  }
+}
 var realRun = async (cmd, args2, cwd) => {
   const { stdout } = await execFileAsync2(cmd, args2, { cwd });
   return stdout;
 };
+var WORK = ["--", ".", ":(exclude).kanon"];
 async function isDirty(run, worktree) {
-  return (await run("git", ["status", "--porcelain"], worktree)).trim().length > 0;
+  return (await run("git", ["status", "--porcelain", ...WORK], worktree)).trim().length > 0;
 }
 async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
   for (const ref of [`origin/${branch}`, `origin/${baseBranch}`]) {
@@ -2362,7 +2428,7 @@ async function landChange(opts) {
   const git4 = (args3) => run("git", args3, worktree);
   const dirty = await isDirty(run, worktree);
   if (dirty) {
-    await git4(["add", "-A"]);
+    await git4(["add", "-A", ...WORK]);
     await git4(["commit", "--no-verify", "-m", handoff.commitMessage]);
     log3(`committed on ${branch}: ${handoff.commitMessage.split("\n")[0]}`);
   }
@@ -2394,6 +2460,34 @@ async function landChange(opts) {
   const opened = await viewPr(run, worktree);
   if (opened) log3(`opened PR ${opened.prUrl}${handoff.draft ? " (draft)" : ""}`);
   return opened;
+}
+async function landFollowUp(opts) {
+  const { worktree, branch, log: log3 } = opts;
+  const run = opts.run ?? realRun;
+  const git4 = (args2) => run("git", args2, worktree);
+  const unmerged = await git4(["diff", "--name-only", "--diff-filter=U", "-z"]);
+  for (const file2 of unmerged.split("\0").filter(Boolean)) {
+    if (hasConflictMarkers(join8(worktree, file2))) {
+      throw new Error(`the conflict in ${file2} was not resolved`);
+    }
+  }
+  if (await isDirty(run, worktree) || await isMerging(worktree)) {
+    await git4(["add", "-A", ...WORK]);
+    await git4(["commit", "--no-verify", "-m", opts.commitMessage]);
+    log3(`committed on ${branch}: ${opts.commitMessage.split("\n")[0]}`);
+  }
+  const ahead = await git4(["rev-list", "--count", `origin/${branch}..HEAD`]);
+  if (Number(ahead.trim()) === 0) return false;
+  await git4(["push", "--no-verify", "origin", branch]);
+  log3(`pushed ${branch}`);
+  return true;
+}
+function hasConflictMarkers(path) {
+  try {
+    return /^(<{7}|>{7}) /m.test(readFileSync7(path, "utf8"));
+  } catch {
+    return false;
+  }
 }
 async function viewPr(run, worktree) {
   try {
@@ -2491,6 +2585,14 @@ async function preflight(repoRoot2) {
     }
   }
   await git3(repoRoot2, ["remote", "get-url", "origin"]);
+  try {
+    await git3(repoRoot2, ["var", "GIT_COMMITTER_IDENT"]);
+  } catch {
+    for (const role of ["AUTHOR", "COMMITTER"]) {
+      process.env[`GIT_${role}_NAME`] ??= "Kanon";
+      process.env[`GIT_${role}_EMAIL`] ??= "worker@gokanon.com";
+    }
+  }
 }
 function buildPrompt(task, resuming) {
   const suffix = resuming ? " \u2014 resuming an interrupted run: re-read the plan and the working tree, then continue from the first unfinished step" : "";
@@ -2501,6 +2603,8 @@ function buildPrompt(task, resuming) {
       if (task.payload.planOnly) parts.push("--plan-only");
       return parts.join(" ") + suffix;
     }
+    case "work_followup":
+      return `/kanon:work ${task.payload.changeId} --followup ${followUpReason(task)} --non-interactive${suffix}`;
     case "discover":
       return `/kanon:discover --non-interactive${suffix}`;
     case "scan":
@@ -2521,11 +2625,24 @@ var WORKER_ALLOWED_TOOLS = [
   "Agent",
   "TodoWrite"
 ];
+var FOLLOW_UPS = {
+  fix_checks: { commit: "fix: make the checks pass", summary: "Worked on the failed checks" },
+  address_review: { commit: "fix: address the review", summary: "Worked on the review" },
+  resolve_conflict: { commit: "Merge the base branch", summary: "Resolved the conflicts" },
+  follow_up: { commit: "chore: follow up", summary: "Followed up" }
+};
+var followUpReason = (task) => {
+  const reason = task.payload.reason ?? "";
+  return Object.hasOwn(FOLLOW_UPS, reason) ? reason : "follow_up";
+};
 var isChangeTask = (task) => task.type === "work_change";
+var isFollowUp = (task) => task.type === "work_followup";
 function taskDescriptor(task) {
   switch (task.type) {
     case "work_change":
       return `change ${task.payload.changeId}, branch ${task.payload.branch}`;
+    case "work_followup":
+      return `${followUpReason(task)} on ${task.payload.changeId}, branch ${task.payload.branch}`;
     case "discover":
       return "discovery (code-only)";
     case "scan":
@@ -2535,9 +2652,25 @@ function taskDescriptor(task) {
   }
 }
 var RESUME_FAILED = "the recorded session could not be resumed \u2014 starting a fresh one";
-async function acquireWorkspace(repoRoot2, task, branch, useWorktree) {
-  if (!useWorktree) return { dir: repoRoot2, reused: false, inherited: null };
-  return ensureWorktree(repoRoot2, worktreeKey(task), branch);
+async function acquireWorkspace(repoRoot2, task, branch, useWorktree, attempt) {
+  const opts = {
+    fresh: branch !== null && attempt === 1,
+    mustExist: isFollowUp(task)
+  };
+  let handle;
+  if (useWorktree) {
+    handle = await ensureWorktree(repoRoot2, worktreeKey(task), branch, opts);
+  } else {
+    if (branch !== null) await ensureBranch(repoRoot2, branch, opts);
+    handle = { dir: repoRoot2, reused: false, inherited: null };
+  }
+  if (isFollowUp(task)) {
+    if (attempt === 1) clearHandoff(handle.dir);
+    if (followUpReason(task) === "resolve_conflict") {
+      await mergeBase(handle.dir, await defaultBranch(repoRoot2));
+    }
+  }
+  return handle;
 }
 async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {}) {
   const useWorktree = opts.useWorktree ?? true;
@@ -2579,11 +2712,11 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {})
   };
   const runAttempt = (attempt) => new Promise((resolvePromise) => {
     void (async () => {
-      const branch = isChangeTask(task) ? task.payload.branch ?? null : null;
+      const branch = isChangeTask(task) || isFollowUp(task) ? task.payload.branch ?? null : null;
       const key = worktreeKey(task);
       let handle;
       try {
-        handle = await acquireWorkspace(repoRoot2, task, branch, useWorktree);
+        handle = await acquireWorkspace(repoRoot2, task, branch, useWorktree, attempt);
       } catch (e) {
         resolvePromise({
           outcome: "failed",
@@ -2650,7 +2783,10 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {})
             ...process.env,
             KANON_URL: api.url,
             KANON_REPO_SLUG: task.repoSlug,
-            ...branch ? { KANON_TASK_BRANCH: branch } : {}
+            ...branch ? { KANON_TASK_BRANCH: branch } : {},
+            // Which run this is, for `kanon_get_brief`.
+            KANON_TASK_ID: task.id,
+            KANON_WORKER_ID: workerId
           },
           // Its own process group. Sharing ours meant a SIGTERM aimed at the
           // daemon — a closing terminal, a service manager — reached the
@@ -2726,9 +2862,26 @@ ${line}`;
             await flush();
             if (buffer.length >= before) break;
           }
-          let pr = isChangeTask(task) ? extractPrUrl(transcript) : null;
-          if (isChangeTask(task) && !pr && code === 0 && !timedOut && !cancelled && !stalled && branch) {
-            const handoff = readHandoff(worktree);
+          let pr = isChangeTask(task) && !branch ? extractPrUrl(transcript) : null;
+          const clean2 = code === 0 && !timedOut && !cancelled && !stalled;
+          let note = null;
+          if (clean2 && branch) note = readFollowUpHandoff(worktree).note;
+          if (clean2 && branch && isFollowUp(task) && deniedTools.length === 0) {
+            try {
+              await landFollowUp({
+                worktree,
+                branch,
+                commitMessage: readFollowUpHandoff(worktree).commitMessage ?? FOLLOW_UPS[followUpReason(task)].commit,
+                log: (line) => log(`task ${task.id}: ${line}`)
+              });
+              clearHandoff(worktree);
+            } catch (e) {
+              landError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+              log(`task ${task.id}: could not push the follow-up \u2014 ${landError}`);
+            }
+          }
+          if (isChangeTask(task) && branch) {
+            const handoff = clean2 ? readHandoff(worktree) : null;
             if (handoff) {
               try {
                 pr = await landChange({
@@ -2757,6 +2910,10 @@ ${line}`;
               }
             }
           }
+          let headSha = null;
+          if (clean2 && branch && landError === null) {
+            headSha = await git3(worktree, ["rev-parse", "HEAD"]).catch(() => null);
+          }
           const resumeFailed = resumeId !== null && !started && code !== 0;
           if (resumeFailed) {
             log(`task ${task.id}: could not resume session ${resumeId} \u2014 forgetting it`);
@@ -2782,7 +2939,7 @@ ${line}`;
           } else if (useWorktree) {
             log(`task ${task.id}: keeping worktree to resume from: ${worktree}`);
           }
-          const summary = !succeeded ? null : task.type === "discover" ? "Discovery pushed \u2014 review the proposals" : task.type === "scan" ? task.payload.feature ? `Scanned ${task.payload.feature}` : "Scanned all approved features" : `Completed ${task.payload.changeId}`;
+          const summary = !succeeded ? null : task.type === "discover" ? "Discovery pushed \u2014 review the proposals" : task.type === "scan" ? task.payload.feature ? `Scanned ${task.payload.feature}` : "Scanned all approved features" : isFollowUp(task) ? FOLLOW_UPS[followUpReason(task)].summary : `Completed ${task.payload.changeId}`;
           const detail = lastErrorText ?? (stderrTail ? stderrTail.slice(-300) : null);
           const terminal = planLimit ? planLimitMessage(planLimit) : landError ? `could not land the change \u2014 ${landError}` : resumeFailed ? RESUME_FAILED : stalled ? `session went silent for ${IDLE_OUTPUT_LIMIT_MINUTES} minutes${detail ? ` \u2014 ${detail}` : ""}` : timedOut ? `task timed out after ${timeoutMinutes} minutes` : code !== 0 ? `claude exited with code ${code}${detail ? ` \u2014 ${detail}` : ""}` : null;
           resolvePromise({
@@ -2790,6 +2947,8 @@ ${line}`;
             errorMessage: succeeded || cancelled ? null : [deniedSummary, terminal].filter(Boolean).join(" \u2014 ") || `claude exited with code ${code}`,
             prUrl: pr?.prUrl ?? null,
             prNumber: pr?.prNumber ?? null,
+            headSha: succeeded ? headSha : null,
+            note: succeeded ? note : null,
             summary,
             // A stall or a provider fault says nothing about whether the work
             // can succeed. A skill that threw on the repo's own state will
@@ -2817,7 +2976,7 @@ ${line}`;
     void (async () => {
       let handle;
       try {
-        handle = await acquireWorkspace(repoRoot2, task, null, useWorktree);
+        handle = await acquireWorkspace(repoRoot2, task, null, useWorktree, attempt);
       } catch (e) {
         resolvePromise({
           outcome: "failed",
@@ -2946,7 +3105,9 @@ ${line}`;
       prNumber: outcome.prNumber,
       branch: task.payload.branch ?? null,
       summary: outcome.summary,
-      errorMessage: outcome.errorMessage
+      errorMessage: outcome.errorMessage,
+      ...outcome.headSha ? { headSha: outcome.headSha } : {},
+      ...outcome.note ? { note: outcome.note } : {}
     }
   });
   if (!done.ok) {
@@ -18220,6 +18381,13 @@ var PLANS = {
   }
 };
 
+// ../../../src/domain/worker/agent-session.ts
+var FRESH_MS = 2 * 60 * 6e4;
+var LATER_MS = 10 * 6e4;
+
+// ../../../src/domain/worker/linear-thread.ts
+var SILENCE_MS = 20 * 6e4;
+
 // ../../../src/domain/changes/pull-request-read.ts
 var HISTORY_LENGTH = 50;
 
@@ -20185,6 +20353,14 @@ function tail(dir) {
 
 // ../../../src/usecases/scan-all-features.ts
 var IN_FLIGHT_CUTOFF_MS = 4 * 60 * 60 * 1e3;
+
+// ../../../src/usecases/agent-sessions.ts
+var SWEEP_LEASE_MS = 2 * 6e4;
+
+// ../../../src/usecases/linear-agent.ts
+var GIVE_UP_AFTER_MS = 60 * 6e4;
+var MIRROR_LEASE_MS = 2 * 6e4;
+var STOP_SHOWING_AFTER_MS = 24 * 60 * 6e4;
 
 // ../../../src/usecases/draft-product-map.ts
 var STRUCTURE = new Set(
