@@ -18220,6 +18220,9 @@ var PLANS = {
   }
 };
 
+// ../../../src/domain/changes/pull-request-read.ts
+var HISTORY_LENGTH = 50;
+
 // ../../../src/usecases/ports.ts
 var BUNDLE_VERSION = 1;
 var GUIDE_BUNDLE_VERSION = 1;
@@ -20182,6 +20185,60 @@ function tail(dir) {
 
 // ../../../src/usecases/scan-all-features.ts
 var IN_FLIGHT_CUTOFF_MS = 4 * 60 * 60 * 1e3;
+
+// ../../../src/usecases/draft-product-map.ts
+var STRUCTURE = new Set(
+  `src source app apps application lib libs library package pkg cmd internal
+  external main core common shared share base generic general global misc other
+  util utility helper tool tooling support server client frontend backend web
+  mobile native desktop ios android macos linux window browser node api apis rest
+  graphql gql trpc rpc grpc http https socket websocket endpoint handler
+  middleware router route routing controller model view viewmodel presenter
+  serializer blueprint policy policie decorator concern validator validation
+  schema entity entitie dto dao repository repositorie repo service usecase use
+  case domain infrastructure infra adapter port provider factory interface
+  abstract implementation impl module feature component widget screen page layout
+  container element primitive ui ux design system theme style styling css asset
+  image icon font public static resource template partial fragment hook context
+  store state redux action reducer selector slice query querie mutation
+  subscription resolver loader fetcher request response type typing constant
+  enum config configuration setting env environment i18n locale translation lang
+  language db database data migration migrate seed prisma drizzle sql orm redis
+  cache queue worker job task cron schedule scheduler event listener consumer
+  producer publisher script bin build generated gen vendor third party plugin
+  extension integration sdk remix next nuxt svelte react vue angular rails django
+  flask express nest spring laravel java kotlin swift dart python ruby golang com
+  org io net dev test testing spec mock fixture stub e2e example sample demo doc
+  docs documentation storybook new old legacy v1 v2 v3 v4 beta index init
+  manager management wrapper builder parser formatter converter mapper transformer
+  processor runner engine kernel bootstrap startup setup root private protected
+  authenticated unauthenticated guest only async sync default detail list form
+  modal dialog drawer sheet table card button input item row column cell header
+  footer sidebar nav navigation menu tab panel section step create edit update
+  delete remove get set add show find all one by id with from for and the of to
+  in on atom molecule organism client-only server-only error exception logger
+  logging log metric monitoring telemetry security initializer xcodeproj xcworkspace
+  xcasset registrant res
+  manifest flutter skeleton cursor custom definition universal
+  has have you your copy generate reset import export populate confirm change
+  start stop end save load open close send sync check verify resolve fetch
+  handle make run should can will not are was link batch
+  advanced simple basic`.split(/\s+/).filter(Boolean)
+);
+var AMBIGUOUS = new Set(
+  `template form task job event plugin extension integration policy theme image
+  asset resource request schedule page state step section card setup language
+  translation queue store build setting security sample validation example admin`.split(/\s+/)
+);
+
+// ../../../src/usecases/check-repository.ts
+var OVERLAP_MS = 10 * 6e4;
+var HISTORY_LOOKBACK = HISTORY_LENGTH * 3;
+
+// ../../../src/usecases/run-change-reading.ts
+var READ_LEASE_MS = 8 * 6e4;
+var CHECK_LEASE_MS = 2 * 6e4;
+var MAP_LEASE_MS = 10 * 6e4;
 
 // ../../../src/infrastructure/bundle/parse-bundle.ts
 var SUBDOMAIN_TYPES = ["core", "supporting", "generic"];

@@ -63,7 +63,7 @@ Parse `$ARGUMENTS`:
 
 Show the user what you're about to work on:
 > **Working on:** {title}
-> **Type:** {bug | improvement | feature}
+> **Type:** {kind: bug | improvement | feature | reconcile | chore}
 > **Source:** {linearIdentifier ?? "KB change"} · {direction}
 > **Summary:** {summary}
 
@@ -72,14 +72,25 @@ question, print the block, and proceed immediately.)
 
 ## 2. Route by change type
 
-Determine the change type from the title prefix or content:
-- Starts with `Fix:` or is labeled `bug` → **bug path** (step 5, skip planning)
-- Starts with `Improve:` → **improvement path** (step 5, skip planning)
-- Starts with `Add:` or is labeled `feature` → **feature path** (step 3)
+The change carries its type in `kind`. Use it; do not infer one from the title:
+
+- `bug` → **bug path** (step 5, skip planning)
+- `improvement`, `reconcile`, `chore` → **improvement path** (step 5, skip
+  planning). A `reconcile` means the code and a documented rule disagree: read
+  the affected rules first and make the code match the rule, unless the ticket
+  says the rule is the one that is wrong.
+- `feature` → **feature path** (step 3)
 - If a `--slice` was passed → **slice execution** (step 4)
-- Unknown → ask the user: "Is this a bug fix, an improvement, or a new feature?"
-  (`--non-interactive`: never ask — take the feature path, planning first is
-  the safe default.)
+
+The ticket's full text is in `body`. Read it before anything else: `summary` is
+only the one line a card shows, and an older change may have an empty `body`,
+in which case the title and the affected rules are all there is.
+
+**No `kind` on the change** means the server predates it. Only then fall back to
+the title: starts with `Fix:` → bug path, `Improve:` → improvement path, `Add:`
+→ feature path. Otherwise ask the user: "Is this a bug fix, an improvement, or a
+new feature?" (`--non-interactive`: never ask — take the feature path, planning
+first is the safe default.)
 
 ## 3. Feature planning (features only)
 
@@ -89,8 +100,8 @@ user-visible value and can be merged independently.
 
 ### 3a. Research the feature
 
-Read the change's summary, affected claims, and the relevant parts of the
-knowledge base (use `kanon_list_changes` to get the claims, then read the
+Read the change's `body` (the ticket's full text), affected claims, and the
+relevant parts of the knowledge base (use `kanon_list_changes` to get the claims, then read the
 source files they reference). Understand:
 - What the feature should do (from the ticket/change description)
 - What exists today (from the affected claims and code)
@@ -234,8 +245,9 @@ worktree is already on it; use it as `{branchName}` and skip the checkout):
 git checkout -b {branchName} main
 ```
 Branch naming:
-- Bug: `fix/{id-slug}`
+- Bug or reconcile: `fix/{id-slug}`
 - Improvement: `improve/{id-slug}`
+- Chore: `chore/{id-slug}`
 - Feature slice: `feat/{id-slug}-slice-{N}`
 
 ### 5a. Read before writing
@@ -358,7 +370,8 @@ URL to print: the daemon opens the PR after you exit and reports it itself.)
 
 ## 8. Finalize
 
-- **Bug/improvement:** call `kanon_update_change` with `status: "resolved"`.
+- **Bug, improvement, reconcile, chore:** call `kanon_update_change` with
+  `status: "resolved"`.
 - **Feature slice:** call `kanon_complete_slice` (step 4) — it records the
   checkpoint and resolves the change on the last slice. Update the local plan
   file as well.

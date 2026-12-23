@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.33.1 — 2026-12-23
+
+**`/kanon:work` reads what kind of work a change is instead of guessing it from
+the title.** A change now says whether it is a bug, an improvement, a feature, a
+reconciliation or a chore, and carries the ticket's full text.
+
+- **Routing follows `kind`.** A ticket a person wrote, with no "Fix:" or "Add:"
+  in front, used to be planned as a feature every time. The title is only
+  consulted against a server that does not send a kind yet.
+- **The ticket's text arrives in `body`.** Before this a worker had the title
+  and the affected rules and nothing else.
+- **Two more kinds.** `reconcile` (code and a documented rule disagree) and
+  `chore` (no product behavior changes) both take the short path, with no plan.
+
 ## 0.33.0 — 2026-08-30
 
 **Kanon tasks can run in your own GitHub Actions, so a queued change produces a
