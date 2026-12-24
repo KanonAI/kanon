@@ -1771,6 +1771,71 @@ import { join as join9 } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify as promisify4 } from "node:util";
 
+// ../../../src/support/app-error.ts
+var AppError = class _AppError extends Error {
+  constructor(kind, message, options = {}) {
+    super(message, { cause: options.cause });
+    this.name = "AppError";
+    this.kind = kind;
+    this.context = options.context;
+  }
+  static validation(message, options) {
+    return new _AppError("validation", message, options);
+  }
+  static notFound(message, options) {
+    return new _AppError("not_found", message, options);
+  }
+  static conflict(message, options) {
+    return new _AppError("conflict", message, options);
+  }
+  static unauthorized(message, options) {
+    return new _AppError("unauthorized", message, options);
+  }
+  static forbidden(message, options) {
+    return new _AppError("forbidden", message, options);
+  }
+  static infrastructure(message, options) {
+    return new _AppError("infrastructure", message, options);
+  }
+  /** LLM-specific failures: malformed output, empty response, refusal, hallucinated refs. */
+  static llm(message, options) {
+    return new _AppError("llm", message, options);
+  }
+  static unexpected(message, options) {
+    return new _AppError("unexpected", message, options);
+  }
+};
+
+// ../../../src/domain/worker/protected-paths.ts
+var DEFAULT_PROTECTED_PATHS = [".github/workflows/", ".kanon/"];
+function matcher(pattern) {
+  const path = pattern.toLowerCase().replace(/^\.\//, "/").replace(/(\/\*\*|\/)+$/, "");
+  const anywhere = !path.includes("/");
+  const tokens = path.replace(/^\//, "").match(/\*\*\/|\*+|[^*]/g) ?? [];
+  return (file2) => {
+    const text = file2.toLowerCase();
+    let at = Array.from(
+      { length: text.length + 1 },
+      (_, i) => i === 0 || anywhere && text[i - 1] === "/"
+    );
+    for (const token of tokens) {
+      const next = [];
+      let earlier = false;
+      for (let i = 0; i <= text.length; i++) {
+        const before = text[i - 1];
+        next[i] = token === "**/" ? at[i] || earlier && before === "/" : token === "*" ? at[i] || i > 0 && next[i - 1] && before !== "/" : token[0] === "*" ? at[i] || earlier : i > 0 && at[i - 1] && (token === "?" ? before !== "/" : before === token);
+        earlier ||= at[i];
+      }
+      at = next;
+    }
+    return at.some((reached, i) => reached && (i === text.length || text[i] === "/"));
+  };
+}
+function protectedAmong(files, patterns) {
+  const matchers = patterns.map(matcher);
+  return files.filter((f) => matchers.some((m) => m(f)));
+}
+
 // src/scan/git.ts
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -2422,13 +2487,43 @@ async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
   }
   return false;
 }
+var ProtectedPathsError = class extends Error {
+  constructor(files) {
+    super(`it changed protected files: ${files.join(", ")}`);
+    this.files = files;
+    this.name = "ProtectedPathsError";
+  }
+};
+async function refuseProtected(worktree, protection, opts) {
+  const { patterns, baseBranch, before } = protection;
+  if (patterns.length === 0) return;
+  const run = opts.run ?? realRun;
+  const git4 = (args2) => run("git", args2, worktree);
+  await git4(["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${baseBranch}`]);
+  const heads = ["HEAD", ...await isMerging(worktree) ? ["MERGE_HEAD"] : []];
+  const base = (await git4(["merge-base", "FETCH_HEAD", ...heads])).trim();
+  const changedSince = async (commit) => {
+    const what = opts.of === "index" ? ["--cached", commit] : [commit, "HEAD"];
+    const out = await git4(["diff", "--name-only", "--no-renames", "-z", ...what, "--"]);
+    return out.split("\0").filter(Boolean);
+  };
+  let changed = protectedAmong(await changedSince(base), patterns);
+  if (changed.length > 0 && before !== null) {
+    const own = new Set(await changedSince(before));
+    changed = changed.filter((f) => own.has(f));
+  }
+  if (changed.length > 0) throw new ProtectedPathsError(changed);
+}
 async function landChange(opts) {
   const { worktree, branch, baseBranch, handoff, log: log3 } = opts;
   const run = opts.run ?? realRun;
   const git4 = (args3) => run("git", args3, worktree);
   const dirty = await isDirty(run, worktree);
+  if (dirty) await git4(["add", "-A", ...WORK]);
+  if (opts.protection) {
+    await refuseProtected(worktree, opts.protection, { of: "index", run });
+  }
   if (dirty) {
-    await git4(["add", "-A", ...WORK]);
     await git4(["commit", "--no-verify", "-m", handoff.commitMessage]);
     log3(`committed on ${branch}: ${handoff.commitMessage.split("\n")[0]}`);
   }
@@ -2471,8 +2566,12 @@ async function landFollowUp(opts) {
       throw new Error(`the conflict in ${file2} was not resolved`);
     }
   }
-  if (await isDirty(run, worktree) || await isMerging(worktree)) {
-    await git4(["add", "-A", ...WORK]);
+  const open = await isDirty(run, worktree) || await isMerging(worktree);
+  if (open) await git4(["add", "-A", ...WORK]);
+  if (opts.protection) {
+    await refuseProtected(worktree, opts.protection, { of: "index", run });
+  }
+  if (open) {
     await git4(["commit", "--no-verify", "-m", opts.commitMessage]);
     log3(`committed on ${branch}: ${opts.commitMessage.split("\n")[0]}`);
   }
@@ -2755,6 +2854,23 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {})
       let timedOut = false;
       let stalled = false;
       let landError = null;
+      let refused = [];
+      const couldNotLand = (e) => {
+        if (e instanceof ProtectedPathsError) refused = e.files;
+        landError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+        return landError;
+      };
+      const protection = branch && (isChangeTask(task) || isFollowUp(task)) ? {
+        // A server that says nothing gets the careful answer.
+        patterns: task.protectedPaths ?? DEFAULT_PROTECTED_PATHS,
+        baseBranch: await defaultBranch(repoRoot2),
+        before: await git3(worktree, [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `refs/remotes/origin/${branch}`
+        ]).catch(() => null)
+      } : null;
       child = spawn(
         "claude",
         [
@@ -2872,12 +2988,12 @@ ${line}`;
                 worktree,
                 branch,
                 commitMessage: readFollowUpHandoff(worktree).commitMessage ?? FOLLOW_UPS[followUpReason(task)].commit,
+                ...protection ? { protection } : {},
                 log: (line) => log(`task ${task.id}: ${line}`)
               });
               clearHandoff(worktree);
             } catch (e) {
-              landError = e instanceof Error ? e.message.split("\n")[0] : String(e);
-              log(`task ${task.id}: could not push the follow-up \u2014 ${landError}`);
+              log(`task ${task.id}: could not push the follow-up \u2014 ${couldNotLand(e)}`);
             }
           }
           if (isChangeTask(task) && branch) {
@@ -2889,13 +3005,14 @@ ${line}`;
                   branch,
                   baseBranch: await defaultBranch(repoRoot2),
                   handoff,
+                  ...protection ? { protection } : {},
                   log: (line) => log(`task ${task.id}: ${line}`)
                 });
                 clearHandoff(worktree);
               } catch (e) {
-                landError = e instanceof Error ? e.message.split("\n")[0] : String(e);
-                log(`task ${task.id}: could not land the change \u2014 ${landError}`);
-                push({ kind: "error", label: `could not land the change \u2014 ${landError}` });
+                const why = couldNotLand(e);
+                log(`task ${task.id}: could not land the change \u2014 ${why}`);
+                push({ kind: "error", label: `could not land the change \u2014 ${why}` });
               }
             } else {
               try {
@@ -2907,6 +3024,11 @@ ${line}`;
                 const parsed = JSON.parse(stdout);
                 if (parsed.url) pr = { prUrl: parsed.url, prNumber: parsed.number ?? 0 };
               } catch {
+              }
+              if (clean2 && pr && protection) {
+                await refuseProtected(worktree, protection, { of: "HEAD" }).catch(
+                  (e) => log(`task ${task.id}: the pull request is not allowed \u2014 ${couldNotLand(e)}`)
+                );
               }
             }
           }
@@ -2949,6 +3071,7 @@ ${line}`;
             prNumber: pr?.prNumber ?? null,
             headSha: succeeded ? headSha : null,
             note: succeeded ? note : null,
+            ...refused.length > 0 ? { protectedPaths: refused } : {},
             summary,
             // A stall or a provider fault says nothing about whether the work
             // can succeed. A skill that threw on the repo's own state will
@@ -2961,7 +3084,8 @@ ${line}`;
             // same refusal three times on the customer's subscription.
             retryable: !succeeded && !cancelled && !timedOut && deniedTools.length === 0 && // Like a denial: the entitlement does not change between
             // attempts, so a retry buys the same refusal three times.
-            planLimit === null && // A landing failure IS worth another go, and it is cheap: the
+            planLimit === null && // The same work would be refused again.
+            refused.length === 0 && // A landing failure IS worth another go, and it is cheap: the
             // session's work is committed or still sitting in the worktree,
             // so the retry re-enters a session that has nothing left to do
             // and the daemon simply pushes again. A flaky `gh` or a network
@@ -3107,7 +3231,9 @@ ${line}`;
       summary: outcome.summary,
       errorMessage: outcome.errorMessage,
       ...outcome.headSha ? { headSha: outcome.headSha } : {},
-      ...outcome.note ? { note: outcome.note } : {}
+      ...outcome.note ? { note: outcome.note } : {},
+      // As much as the server takes: enough to say what is wrong.
+      ...outcome.protectedPaths ? { protectedPaths: outcome.protectedPaths.slice(0, 20).map((p) => p.slice(0, 1024)) } : {}
     }
   });
   if (!done.ok) {
@@ -18140,41 +18266,6 @@ function date5(params) {
 
 // ../../../node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 config(en_default());
-
-// ../../../src/support/app-error.ts
-var AppError = class _AppError extends Error {
-  constructor(kind, message, options = {}) {
-    super(message, { cause: options.cause });
-    this.name = "AppError";
-    this.kind = kind;
-    this.context = options.context;
-  }
-  static validation(message, options) {
-    return new _AppError("validation", message, options);
-  }
-  static notFound(message, options) {
-    return new _AppError("not_found", message, options);
-  }
-  static conflict(message, options) {
-    return new _AppError("conflict", message, options);
-  }
-  static unauthorized(message, options) {
-    return new _AppError("unauthorized", message, options);
-  }
-  static forbidden(message, options) {
-    return new _AppError("forbidden", message, options);
-  }
-  static infrastructure(message, options) {
-    return new _AppError("infrastructure", message, options);
-  }
-  /** LLM-specific failures: malformed output, empty response, refusal, hallucinated refs. */
-  static llm(message, options) {
-    return new _AppError("llm", message, options);
-  }
-  static unexpected(message, options) {
-    return new _AppError("unexpected", message, options);
-  }
-};
 
 // ../../../src/support/hash.ts
 function fnv1a(input) {

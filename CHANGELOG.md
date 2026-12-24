@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.35.0 — 2026-12-23
+
+**Agents follow your guidelines and stay out of the files you protect.** Both
+are set in the app, under Settings, Agents. Update the server first.
+
+- **Guidelines.** A run is told how your team works: tests first, security,
+  design, when to stop and ask. Kanon brings a sensible set, and you can replace
+  it or add to it for one repository or one kind of work.
+- **Protected files.** The worker does not push work that changes one, whether
+  the agent left it uncommitted or committed it itself. The agent stops and the
+  app says which file it was. Until you choose others, these are
+  `.github/workflows/` and `.kanon/`.
+
 ## 0.34.0 — 2026-12-23
 
 **A worker stays with its pull request until it is merged.** When the checks
