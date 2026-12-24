@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.1 — 2026-12-24
+
+**Finished work is committed again in repositories that ignore `.kanon/`.** The
+worker did the change and then failed to keep it, with "could not land the
+change". It now commits the work and opens the pull request.
+
 ## 0.35.0 — 2026-12-23
 
 **Agents follow your guidelines and stay out of the files you protect.** Both

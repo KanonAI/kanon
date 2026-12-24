@@ -19886,12 +19886,45 @@ var PLANS = {
   }
 };
 
+// ../../../src/domain/worker/session-read.ts
+var CHECKS_APPEAR_WITHIN_MS = 3 * 6e4;
+
 // ../../../src/domain/worker/agent-session.ts
 var FRESH_MS = 2 * 60 * 6e4;
 var LATER_MS = 10 * 6e4;
 
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
+
+// ../../../src/domain/worker/hosted.ts
+var HOSTED_TASK_MAX_MS = 5 * 60 * 6e4;
+var HOSTED_BATCH_MAX_MS = 20 * 60 * 6e4;
+var GITHUB_RENEW_BEFORE_MS = 15 * 6e4;
+var READ = ["GET", "HEAD"];
+var PACKAGES = [
+  {
+    host: "registry.npmjs.org",
+    allow: [
+      { methods: READ },
+      { methods: ["POST"], path: { startsWith: "/-/npm/v1/security/" } }
+    ]
+  },
+  { host: "registry.yarnpkg.com", allow: [{ methods: READ }] },
+  { host: "rubygems.org", allow: [{ methods: READ }] },
+  ...[
+    "index.rubygems.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "nodejs.org",
+    "binaries.prisma.sh",
+    "codeload.github.com",
+    "*.githubusercontent.com"
+  ].map((host) => ({ host, allow: "any" }))
+];
 
 // src/scan/graph.ts
 import { readFile as readFile3 } from "node:fs/promises";

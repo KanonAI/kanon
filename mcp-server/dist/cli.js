@@ -2477,6 +2477,18 @@ var WORK = ["--", ".", ":(exclude).kanon"];
 async function isDirty(run, worktree) {
   return (await run("git", ["status", "--porcelain", ...WORK], worktree)).trim().length > 0;
 }
+async function stageWork(run, worktree) {
+  const ignored = await run(
+    "git",
+    ["check-ignore", "--no-index", "--quiet", ".kanon"],
+    worktree
+  ).then(
+    () => true,
+    () => false
+    // how it says no
+  );
+  await run("git", ["add", "-A", ...ignored ? ["--", "."] : WORK], worktree);
+}
 async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
   for (const ref of [`origin/${branch}`, `origin/${baseBranch}`]) {
     try {
@@ -2519,7 +2531,7 @@ async function landChange(opts) {
   const run = opts.run ?? realRun;
   const git4 = (args3) => run("git", args3, worktree);
   const dirty = await isDirty(run, worktree);
-  if (dirty) await git4(["add", "-A", ...WORK]);
+  if (dirty) await stageWork(run, worktree);
   if (opts.protection) {
     await refuseProtected(worktree, opts.protection, { of: "index", run });
   }
@@ -2567,7 +2579,7 @@ async function landFollowUp(opts) {
     }
   }
   const open = await isDirty(run, worktree) || await isMerging(worktree);
-  if (open) await git4(["add", "-A", ...WORK]);
+  if (open) await stageWork(run, worktree);
   if (opts.protection) {
     await refuseProtected(worktree, opts.protection, { of: "index", run });
   }
@@ -18472,12 +18484,45 @@ var PLANS = {
   }
 };
 
+// ../../../src/domain/worker/session-read.ts
+var CHECKS_APPEAR_WITHIN_MS = 3 * 6e4;
+
 // ../../../src/domain/worker/agent-session.ts
 var FRESH_MS = 2 * 60 * 6e4;
 var LATER_MS = 10 * 6e4;
 
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
+
+// ../../../src/domain/worker/hosted.ts
+var HOSTED_TASK_MAX_MS = 5 * 60 * 6e4;
+var HOSTED_BATCH_MAX_MS = 20 * 60 * 6e4;
+var GITHUB_RENEW_BEFORE_MS = 15 * 6e4;
+var READ = ["GET", "HEAD"];
+var PACKAGES = [
+  {
+    host: "registry.npmjs.org",
+    allow: [
+      { methods: READ },
+      { methods: ["POST"], path: { startsWith: "/-/npm/v1/security/" } }
+    ]
+  },
+  { host: "registry.yarnpkg.com", allow: [{ methods: READ }] },
+  { host: "rubygems.org", allow: [{ methods: READ }] },
+  ...[
+    "index.rubygems.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "index.crates.io",
+    "static.crates.io",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "nodejs.org",
+    "binaries.prisma.sh",
+    "codeload.github.com",
+    "*.githubusercontent.com"
+  ].map((host) => ({ host, allow: "any" }))
+];
 
 // ../../../src/domain/changes/pull-request-read.ts
 var HISTORY_LENGTH = 50;
@@ -20506,6 +20551,46 @@ var HISTORY_LOOKBACK = HISTORY_LENGTH * 3;
 var READ_LEASE_MS = 8 * 6e4;
 var CHECK_LEASE_MS = 2 * 6e4;
 var MAP_LEASE_MS = 10 * 6e4;
+
+// ../../../src/usecases/session-reads.ts
+var LEASE_MS = 8 * 6e4;
+
+// ../../../src/usecases/automatic-start.ts
+var LEASE_MS2 = 5 * 6e4;
+var TRY_LINEAR_FOR_MS = 60 * 6e4;
+
+// ../../../src/usecases/hosted-script.ts
+var SETUP_SECONDS = 600;
+var HOSTED_SCRIPT = `set -uo pipefail
+log=/tmp/kanon.log
+gave_up() {
+  tail -c 1500 "$log" | jq -Rs --arg step "$1" '{step: $step, output: .}' |
+    curl -sS -m 30 -X POST "$KANON_URL/api/worker/hosted/failed" \\
+      -H "authorization: Bearer $KANON_API_TOKEN" \\
+      -H 'content-type: application/json' --data-binary @-
+  exit 1
+}
+
+cd "$HOME"
+git clone --quiet "https://github.com/$KANON_GITHUB_REPO.git" work >"$log" 2>&1 || gave_up clone
+cd work
+
+if [ -n "$KANON_SETUP_COMMAND" ]; then
+  timeout -k 10 ${SETUP_SECONDS} bash -c "$KANON_SETUP_COMMAND" >"$log" 2>&1 </dev/null || gave_up setup
+  # What the setup wrote is not the agent's work and must not reach its pull request.
+  git reset --quiet --hard
+  git ls-files --others --exclude-standard | sed 's|^|/|' >>.git/info/exclude
+fi
+
+{ claude plugin marketplace add KanonAI/kanon && claude plugin install kanon@kanon; } >"$log" 2>&1 </dev/null || gave_up plugin
+cli="$(find "$HOME/.claude" -path '*kanon/mcp-server/dist/cli.js' -print -quit)"
+[ -n "$cli" ] || gave_up plugin
+
+# A run that took its task reports how it went by itself. This is for one that
+# never got that far.
+node "$cli" run-task "$KANON_WORK_FLAG" "$KANON_WORK_ID" \\
+  --worker-id "$KANON_WORKER_ID" --kind hosted --no-worktree >"$log" 2>&1 </dev/null || gave_up run
+`;
 
 // ../../../src/infrastructure/bundle/parse-bundle.ts
 var SUBDOMAIN_TYPES = ["core", "supporting", "generic"];
