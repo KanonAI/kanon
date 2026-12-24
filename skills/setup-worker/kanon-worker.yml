@@ -24,7 +24,7 @@ jobs:
     # Must exceed KANON_TASK_TIMEOUT_MINUTES so the task's own lease decides
     # the outcome. If GitHub kills the job first, Kanon sees a runner that
     # stopped heartbeating rather than a task that failed.
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       # fetch-depth: 0 — the runner resolves the base branch and may create one

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.36.0 — 2026-12-24
+
+**Specialists read an agent's work before it is pushed.** Security, Clean code,
+Tests, Data and Interface each look for one kind of problem. All five read the
+work of new sessions. An admin can turn off each one in the app, under Settings,
+Agents. A pull request that is already open is left alone. Update the server first.
+
+- **They run here**, on the same machine and the same Claude account as the
+  agent, and only when a change calls for them: Interface does not read a
+  migration. They can read files in the repository and nothing else. They have
+  no shell and no network, and ignore the repository's own Claude settings.
+- **The agent answers.** It fixes what they find or says why not, once, and the
+  same specialists check that. What stays open goes to a person, who can have it
+  fixed or leave it as it is.
+- **The pull request opens as a draft**, with who caught what in its
+  description. Kanon marks it ready once the reviews are settled and the checks
+  pass. Where GitHub has no drafts, it opens as an ordinary one.
+- **It takes longer.** Up to 20 minutes on top of the run. New GitHub Actions
+  setups allow 90 minutes for a job instead of 60; in an existing one, change
+  `timeout-minutes` in `.github/workflows/kanon-worker.yml`.
+- `KANON_REVIEW_MODEL` chooses the model they use.
+
 ## 0.35.1 — 2026-12-24
 
 **Finished work is committed again in repositories that ignore `.kanon/`.** The

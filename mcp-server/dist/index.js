@@ -19851,16 +19851,13 @@ var rank = (r) => r === "seed" ? 0 : r === "calls-in" ? 1 : 2;
 var DISPATCH_UNCLAIMED_TIMEOUT_SECONDS = 15 * 60;
 
 // ../../../src/domain/billing/plan.ts
-var STARTER_FEATURES = [];
-var TEAM_FEATURES = [
+var PLAN_FEATURES = [
   "linear_integration",
-  "github_private_repos",
   "experiments_page",
   "testing_plan",
-  "work_command",
-  "unlimited_chat",
-  "api_access"
+  "work_command"
 ];
+var UNLIMITED = 999;
 var PLANS = {
   starter: {
     id: "starter",
@@ -19868,26 +19865,145 @@ var PLANS = {
     seatLimit: 3,
     repoLimit: 1,
     featureLimit: 5,
-    // 5 features at the $1-5/scan the pricing page quotes is ~$25. $50 leaves
-    // room for re-scans and still caps a runaway at the price of a lunch.
+    mergeLimit: 100,
+    // ESTIMATE, not measured on the current model (see MERGE_COST_CENTS): 100
+    // merges $14-22, the first 50 on connecting $7-11, and 5 scans about $25.
+    // Together that is close to this cap, so a busy first month can meet it.
     monthlySpendCents: 5e3,
-    features: new Set(STARTER_FEATURES)
+    features: /* @__PURE__ */ new Set()
   },
   team: {
     id: "team",
     name: "Team",
-    seatLimit: 999,
-    // effectively unlimited, but Stripe bills per seat
-    repoLimit: 999,
-    featureLimit: 999,
-    monthlySpendCents: 2e5,
-    // $2,000
-    features: new Set(TEAM_FEATURES)
+    seatLimit: UNLIMITED,
+    repoLimit: UNLIMITED,
+    featureLimit: UNLIMITED,
+    mergeLimit: 500,
+    // $70-112 to read, by the same estimate
+    // What the plan costs. The merges leave at least $138 of it for the first 50
+    // pull requests of each new repository and for scans, at about $5 each.
+    monthlySpendCents: 25e3,
+    features: new Set(PLAN_FEATURES)
   }
 };
 
 // ../../../src/domain/worker/session-read.ts
 var CHECKS_APPEAR_WITHIN_MS = 3 * 6e4;
+
+// ../../../src/domain/changes/classify-file.ts
+var SKIP = [
+  // First, so that no other rule can let one of these through.
+  [/(^|\/)\.env(?!\.(example|sample|template)$)(\.[^/]+)?$|\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate)$|(^|\/)(id_(rsa|dsa|ecdsa|ed25519)|\.npmrc|\.netrc|\.pgpass)$|(^|\/)[^/]*(credentials|service-?account)[^/]*\.json$|(^|\/)secrets?\.(json|ya?ml|toml)$/i, "secret"],
+  [/(^|\/)(__tests__|__mocks__|__fixtures__|__snapshots__|tests?|specs?|e2e|cypress|playwright|fixtures?|testdata)\//i, "test"],
+  [/\.(test|spec|stories|cy)\.[cm]?[jt]sx?$/i, "test"],
+  [/_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$|Tests?\.(java|kt|cs|swift)$/, "test"],
+  [/(^|\/)(vitest|jest|playwright|cypress)\.config\.[cm]?[jt]s$/i, "test"],
+  [/\.(md|mdx|txt|rst|adoc)$/i, "docs"],
+  [/(^|\/)(LICENSE|CHANGELOG|AUTHORS|CODEOWNERS)(\.[a-z]+)?$/i, "docs"],
+  [/(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|Gemfile\.lock|go\.sum|poetry\.lock|uv\.lock|Cargo\.lock|composer\.lock|Podfile\.lock|pubspec\.lock)$/, "generated"],
+  [/(^|\/)(generated|__generated__|gen|dist|build|vendor|node_modules)\//i, "generated"],
+  [/\.(generated|gen|g)\.[a-z]+$|\.pb\.go$|_pb2?\.py$|\.min\.(js|css)$|\.map$|(^|\/)schema\.graphql$|\.snap$/i, "generated"],
+  // Translation catalogs, extracted from source by a tool, one per language.
+  [/\.(po|pot|mo|xlf|xliff|arb)$/i, "generated"],
+  [/\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|mp3|pdf)$/i, "asset"],
+  [/(^|\/)(package\.json|Gemfile|go\.mod|requirements[^/]*\.txt|pyproject\.toml|Cargo\.toml|composer\.json|Podfile|pubspec\.yaml|\.nvmrc|\.node-version|\.tool-versions|renovate\.json5?|dependabot\.ya?ml)$/, "dependency"],
+  [/(^|\/)(\.eslintrc[^/]*|eslint\.config\.[cm]?[jt]s|\.prettierrc[^/]*|\.editorconfig|\.gitignore|\.gitattributes|tsconfig[^/]*\.json|\.rubocop\.ya?ml)$/i, "dependency"]
+];
+var INFRA = /\.(tf|tfvars|hcl)$|(^|\/)(\.github|\.circleci|terraform|infra|infrastructure\/(aws|gcp|azure|terraform)|k8s|kubernetes|helm|charts|deploy)\/|(^|\/)(Dockerfile|docker-compose|Procfile|vercel\.json|fly\.toml|render\.yaml|serverless\.ya?ml)|\.ya?ml$/i;
+var GENERATED_BANNER = /@generated\b|\bDO NOT EDIT\b|\bauto-?generated\b|\bautomatically generated\b/i;
+function fileRole(file) {
+  for (const [pattern, reason] of SKIP) {
+    if (pattern.test(file.path)) return { kind: "skip", reason };
+  }
+  if (file.patch && GENERATED_BANNER.test(topOfFile(file.patch))) {
+    return { kind: "skip", reason: "generated" };
+  }
+  return INFRA.test(file.path) ? { kind: "infra" } : { kind: "source" };
+}
+function topOfFile(patch) {
+  const first = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(patch);
+  if (!first || Number(first[1]) > 1) return "";
+  return patch.split("\n").slice(1, 9).join("\n");
+}
+
+// ../../../src/domain/changes/pull-request-diff.ts
+var HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+function parseHunks(patch) {
+  if (!patch) return [];
+  const hunks = [];
+  let oldLine = 0;
+  let newLine = 0;
+  for (const raw of patch.split("\n")) {
+    const head = HUNK.exec(raw);
+    if (head) {
+      oldLine = Number(head[1]);
+      newLine = Number(head[3]);
+      hunks.push({
+        oldRange: span(oldLine, head[2]),
+        newRange: span(newLine, head[4]),
+        lines: []
+      });
+      continue;
+    }
+    const hunk = hunks[hunks.length - 1];
+    if (!hunk || raw.startsWith("\\")) continue;
+    const text2 = raw.slice(1);
+    if (raw.startsWith("+")) {
+      hunk.lines.push({ kind: "added", text: text2, newLine: newLine++, oldLine: null });
+    } else if (raw.startsWith("-")) {
+      hunk.lines.push({
+        kind: "removed",
+        text: text2,
+        newLine: null,
+        oldLine: oldLine++
+      });
+    } else {
+      hunk.lines.push({
+        kind: "same",
+        text: text2,
+        newLine: newLine++,
+        oldLine: oldLine++
+      });
+    }
+  }
+  return hunks;
+}
+function span(start, count) {
+  const n = count === void 0 ? 1 : Number(count);
+  return { start: Math.max(1, start), end: Math.max(1, start + Math.max(n, 1) - 1) };
+}
+
+// ../../../src/domain/worker/specialist-review.ts
+var DATA_LANGUAGE = /\.(sql|prisma|dbml)$/i;
+var DATA_FILE = /(^|\/)(migrations?|migrate)\/|(^|\/)(schema|structure)\.(rb|ts|js|py)$/i;
+var CONFIG = /\.(json5?|toml|ini|conf|cfg|properties|graphql|proto|lock)$|(^|\/)\.env\.(example|sample|template)$/i;
+var SCREEN = /\.(tsx|jsx|vue|svelte|astro|html?|erb|haml|slim|ejs|hbs|liquid|twig|blade\.php|css|scss|sass|less|storyboard|xib)$/i;
+var APP_SCREEN = /(^|\/)(screens?|views?|widgets?|pages?|components?|ui)\/.*\.(dart|swift|kt)$/i;
+var QUERY = /\b(SELECT|INSERT INTO|DELETE FROM|CREATE (UNIQUE )?INDEX|ALTER TABLE)\b|\$(queryRaw|executeRaw|transaction)|\bprisma\.\w+\.|\.(findMany|findUnique|findFirst|findAll|createMany|updateMany|deleteMany|upsert|groupBy|where|left_joins|find_by|filter_by|order_by|query)\w*\(|\.objects\./;
+var touches = {
+  code: (f) => fileRole(f).kind === "source" && !CONFIG.test(f.path) && !DATA_LANGUAGE.test(f.path),
+  test: (f) => skippedAs(f, "test"),
+  /** Anything that runs, or that decides how something else does. */
+  risk: (f) => fileRole(f).kind !== "skip" || skippedAs(f, "dependency") || skippedAs(f, "secret"),
+  data: (f) => fileRole(f).kind !== "skip" && (DATA_LANGUAGE.test(f.path) || DATA_FILE.test(f.path) || parseHunks(f.patch).some(
+    (h) => h.lines.some((l) => l.kind !== "same" && QUERY.test(l.text))
+  )),
+  screen: (f) => !skippedAs(f, "test") && !skippedAs(f, "generated") && (SCREEN.test(f.path) || APP_SCREEN.test(f.path))
+};
+var skippedAs = (f, reason) => {
+  const role = fileRole(f);
+  return role.kind === "skip" && role.reason === reason;
+};
+var NEEDED = {
+  security: { by: touches.risk, orElse: "no code, configuration or dependency changed" },
+  clean_code: { by: touches.code, orElse: "no code changed" },
+  tests: {
+    by: (f) => touches.code(f) || touches.test(f),
+    orElse: "no code or test changed"
+  },
+  data: { by: touches.data, orElse: "no migration or query changed" },
+  interface: { by: touches.screen, orElse: "no screen changed" }
+};
 
 // ../../../src/domain/worker/agent-session.ts
 var FRESH_MS = 2 * 60 * 6e4;

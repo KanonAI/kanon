@@ -84,7 +84,8 @@ know what the pull request already does. Then:
 - **`address_review`**: `brief.reviews` holds what the reviewer asked for, with
   file and line. Do each thing asked for. When you disagree with one, or it
   would break a documented rule, leave that part as it is and say why in `note`;
-  do the rest.
+  do the rest. When the reviewer is one of Kanon's specialists, it reads the
+  change again after you, with your `note` as the answer.
 - **`resolve_conflict`**: the worker has already started merging the base branch
   and the conflicts are in the files. `git diff --name-only --diff-filter=U`
   lists them. Keep what both sides meant, remove every marker, and look for code
@@ -98,9 +99,13 @@ Verify as in step 5c and review your diff as in step 6. Then write
 ```json
 {
   "commitMessage": "fix: {what you changed}",
-  "note": "<only if a person should know something>"
+  "note": "<only if a person should know something>",
+  "draft": true
 }
 ```
+
+`draft` is `false` ONLY when typecheck, lint AND tests all passed on what you
+leave behind.
 
 The worker commits, pushes and reports. **Never force-push, and never rebase**:
 people are reading this branch. If you changed nothing, leave out
@@ -387,6 +392,11 @@ Write `.kanon/handoff.json` instead and stop:
 `draft` is `false` ONLY when typecheck, lint AND tests all passed; anything else
 stays `true`. The daemon reads this file, commits everything in the worktree,
 pushes, and opens the PR — then reports the URL to Kanon.
+
+If the team has specialists switched on, they read your change before it is
+pushed, and you may be asked to go on: their findings are then in
+`.kanon/review.json`. Such a pull request always opens as a draft, and Kanon
+marks it ready.
 
 Why: git writes are commonly behind an `ask` permission rule, an ask outranks
 the worker's grant in every permission mode, and a headless session has nobody
