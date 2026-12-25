@@ -6595,6 +6595,22 @@ function looksRandom(v) {
   if (/^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+$/.test(v)) return false;
   return /[0-9]/.test(v) && /[A-Za-z]/.test(v);
 }
+function isSecretValue(name, value) {
+  const line = `${name} = "${value}"`;
+  return maskSecrets(line) !== line;
+}
+function withoutSecrets(facts) {
+  const clean2 = (v) => typeof v === "string" ? maskSecrets(v) : Array.isArray(v) ? v.map(clean2) : v && typeof v === "object" ? Object.fromEntries(
+    Object.entries(v).map(([k, inner]) => [k, clean2(inner)])
+  ) : v;
+  return facts.map((f) => {
+    const payload = clean2(f.payload);
+    if (typeof payload.name === "string" && typeof payload.value === "string" && isSecretValue(payload.name, payload.value)) {
+      payload.value = MASK;
+    }
+    return { ...f, payload };
+  });
+}
 
 // ../../../src/domain/worker/shaping-handback.ts
 var SHAPING_LENSES = ["product", "business", "technical"];
@@ -23912,6 +23928,8 @@ var PLANS = {
     seatLimit: 3,
     repoLimit: 1,
     featureLimit: 5,
+    shortGuideLimit: 10,
+    shortGuideBudgetCents: 500,
     mergeLimit: 100,
     // ESTIMATE, not measured on the current model (see MERGE_COST_CENTS): 100
     // merges $14-22, the first 50 on connecting $7-11, and 5 scans about $25.
@@ -23925,6 +23943,8 @@ var PLANS = {
     seatLimit: UNLIMITED,
     repoLimit: UNLIMITED,
     featureLimit: UNLIMITED,
+    shortGuideLimit: UNLIMITED,
+    shortGuideBudgetCents: 3e3,
     mergeLimit: 500,
     // $70-112 to read, by the same estimate
     // What the plan costs. The merges leave at least $138 of it for the first 50
@@ -24433,6 +24453,59 @@ function owningGlob(s) {
   return /\/(page|route|index|layout)\.[cm]?[jt]sx?$/.test(s.ref) ? `${dir}/**` : null;
 }
 
+// ../../../src/usecases/fact-ownership.ts
+var MAX_PAGES_PER_TABLE = 3;
+var SCHEMA_FILE = /(^|\/)schema\.(prisma|rb)$/;
+var singular = (word) => word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+var wordsOf = (label) => label.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).map(singular).filter((w) => w.length >= 4);
+function areaWords(...labels) {
+  return new Set(labels.flatMap(wordsOf));
+}
+function ownsTable(words, table) {
+  return wordsOf(table).some((w) => words.has(w));
+}
+function placeSharedTables(pages) {
+  const holders = /* @__PURE__ */ new Map();
+  pages.forEach((p, i) => {
+    for (const f of p.facts) {
+      if (f.kind !== "entity") continue;
+      holders.set(f.key, [...holders.get(f.key) ?? [], i]);
+    }
+  });
+  const rankOn = (i, table) => pages[i].facts.filter((f) => f.kind === "entity").findIndex((f) => f.key === table);
+  const entityCount = (i) => pages[i].facts.filter((f) => f.kind === "entity").length;
+  const dropped = pages.map(() => /* @__PURE__ */ new Set());
+  for (const [table, on] of holders) {
+    if (on.length <= MAX_PAGES_PER_TABLE) continue;
+    const owners = on.filter((i) => ownsTable(pages[i].words, table));
+    const keep = owners.length > 0 ? new Set(owners) : /* @__PURE__ */ new Set([
+      [...on].sort(
+        (a, b) => rankOn(a, table) - rankOn(b, table) || entityCount(a) - entityCount(b) || a - b
+      )[0]
+    ]);
+    for (const i of on) if (!keep.has(i)) dropped[i].add(table);
+  }
+  return pages.map((p, i) => ({
+    ...p,
+    facts: p.facts.filter(
+      (f) => !((f.kind === "entity" || f.kind === "enum_values") && dropped[i].has(f.kind === "entity" ? f.key : f.payload.table))
+    )
+  }));
+}
+function ownDefaults(words, facts) {
+  const tableAt = /* @__PURE__ */ new Map();
+  for (const f of facts) {
+    if (f.kind === "entity" && f.sourceLine !== void 0) {
+      tableAt.set(`${f.sourcePath}:${f.sourceLine}`, f.key);
+    }
+  }
+  return facts.filter((f) => {
+    if (f.kind !== "parameter" || !SCHEMA_FILE.test(f.sourcePath)) return true;
+    const table = tableAt.get(`${f.sourcePath}:${f.sourceLine}`);
+    return table !== void 0 && ownsTable(words, table);
+  });
+}
+
 // ../../../src/usecases/draft-guide.ts
 var DRAFT_GUIDE_WRITER = "draft-compiler";
 var KIND_LABELS = [
@@ -24443,8 +24516,7 @@ var KIND_LABELS = [
   ["parameter", "constant", "constants"],
   ["flag", "feature flag", "feature flags"],
   ["event", "analytics event", "analytics events"],
-  ["experiment", "experiment", "experiments"],
-  ["security", "security finding", "security findings"]
+  ["experiment", "experiment", "experiments"]
 ];
 var CATEGORY_RANK = {
   fee: 0,
@@ -24483,7 +24555,8 @@ function compileKeyFacts(facts) {
     if (f.sourceLine === void 0) return;
     const value = f.payload.value.trim();
     if (value.length === 0) return;
-    const rank2 = CATEGORY_RANK[f.payload.category ?? ""] ?? 5;
+    const rank2 = CATEGORY_RANK[f.payload.category ?? ""];
+    if (rank2 === void 0) return;
     candidates.push({
       rank: rank2,
       index: index2,
@@ -24500,20 +24573,18 @@ function compileKeyFacts(facts) {
   return candidates.slice(0, MAX_KEY_FACTS).map((c) => c.fact);
 }
 function compileDraftGuideBundle(input) {
-  const { feature, files, facts } = input;
+  const { feature, files } = input;
+  const facts = ownDefaults(
+    areaWords(feature.featureKey, feature.name),
+    withoutSecrets(input.facts)
+  );
   const filesNoun = files.length === 1 ? "file" : "files";
-  const identity = feature.description !== void 0 && feature.description.trim().length > 0 ? feature.description.trim() : `${feature.name} is part of the ${feature.domainName} domain.`;
-  const provenance = `Preliminary fact sheet compiled mechanically from ${files.length} ${filesNoun} in the feature's approved boundary. Nothing here was written by a model \u2014 a deep scan replaces this page with a researched guide.`;
-  const divePara = [paragraph(factSummarySentence(facts))];
-  if (feature.capabilities.length > 0) {
-    divePara.push(
-      paragraph(
-        `Capabilities recorded in the approved taxonomy:
-
-${feature.capabilities.map((c) => `- ${c}`).join("\n")}`
-      )
-    );
-  }
+  const identity = feature.description !== void 0 && feature.description.trim().length > 0 ? feature.description.trim() : `Nothing has been written about ${feature.name} yet. What follows was collected from ${files.length} ${filesNoun} of its code.`;
+  const can = feature.capabilities.length > 0;
+  const divePara = can ? [
+    paragraph(feature.capabilities.map((c) => `- ${c}`).join("\n")),
+    paragraph(factSummarySentence(facts))
+  ] : [paragraph(factSummarySentence(facts))];
   const keyFacts = compileKeyFacts(facts);
   return {
     bundleVersion: GUIDE_BUNDLE_VERSION,
@@ -24551,8 +24622,9 @@ ${feature.capabilities.map((c) => `- ${c}`).join("\n")}`
     aspects: [
       {
         key: "overview",
-        name: "Overview",
-        description: "Fact sheet compiled from the feature's boundary",
+        // Not "Overview": the page already has one, above this chapter.
+        name: "From the code",
+        description: "Collected from this page's code. No model wrote it.",
         order: 0,
         filePaths: files.map((f) => f.path)
       }
@@ -24560,7 +24632,12 @@ ${feature.capabilities.map((c) => `- ${c}`).join("\n")}`
     dives: [
       {
         aspectKey: "overview",
-        sections: [{ heading: "What was collected", paragraphs: divePara }],
+        sections: [
+          {
+            heading: can ? "What you can do here" : "What was collected",
+            paragraphs: divePara
+          }
+        ],
         flows: [],
         edgeCases: [],
         workedExamples: [],
@@ -24568,7 +24645,7 @@ ${feature.capabilities.map((c) => `- ${c}`).join("\n")}`
       }
     ],
     frontMatter: {
-      narrative: [paragraph(identity), paragraph(provenance)],
+      narrative: [paragraph(identity)],
       principles: [],
       ...keyFacts.length > 0 ? { keyFacts } : {},
       glossary: []
@@ -24608,7 +24685,7 @@ var STOPLIST = /* @__PURE__ */ new Set([
   "component",
   "type"
 ]);
-function singular(w) {
+function singular2(w) {
   if (/(?:s|x|z|ch|sh)es$/.test(w)) return w.slice(0, -2);
   if (w.endsWith("ies") && w.length > 4) return `${w.slice(0, -3)}y`;
   if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) return w.slice(0, -1);
@@ -24619,7 +24696,7 @@ function tokenize(...parts) {
   for (const part of parts) {
     for (const raw of part.toLowerCase().split(/[^a-z0-9]+/)) {
       if (!raw || STOPLIST.has(raw)) continue;
-      const t = singular(raw);
+      const t = singular2(raw);
       if (t.length < MIN_TOKEN_LEN || STOPLIST.has(t)) continue;
       out.add(t);
     }
@@ -24728,7 +24805,7 @@ function buildAffinity(signals) {
   for (const s of signals) {
     if (s.source !== "schema") continue;
     schema.push({
-      token: singular(s.value.toLowerCase()),
+      token: singular2(s.value.toLowerCase()),
       prefix: s.value,
       tables: tableCount(s.detail)
     });
@@ -25779,6 +25856,58 @@ function compileDraftProposal(signals, expectations) {
   };
 }
 
+// ../../../src/usecases/draft-product-map.ts
+var STRUCTURE = new Set(
+  `src source app apps application lib libs library package pkg cmd internal
+  external main core common shared share base generic general global misc other
+  util utility helper tool tooling support server client frontend backend web
+  mobile native desktop ios android macos linux window browser node api apis rest
+  graphql gql trpc rpc grpc http https socket websocket endpoint handler
+  middleware router route routing controller model view viewmodel presenter
+  serializer blueprint policy policie decorator concern validator validation
+  schema entity entitie dto dao repository repositorie repo service usecase use
+  case domain infrastructure infra adapter port provider factory interface
+  abstract implementation impl module feature component widget screen page layout
+  container element primitive ui ux design system theme style styling css asset
+  image icon font public static resource template partial fragment hook context
+  store state redux action reducer selector slice query querie mutation
+  subscription resolver loader fetcher request response type typing constant
+  enum config configuration setting env environment i18n locale translation lang
+  language db database data migration migrate seed prisma drizzle sql orm redis
+  cache queue worker job task cron schedule scheduler event listener consumer
+  producer publisher script bin build generated gen vendor third party plugin
+  extension integration sdk remix next nuxt svelte react vue angular rails django
+  flask express nest spring laravel java kotlin swift dart python ruby golang com
+  org io net dev test testing spec mock fixture stub e2e example sample demo doc
+  docs documentation storybook new old legacy v1 v2 v3 v4 beta index init
+  manager management wrapper builder parser formatter converter mapper transformer
+  processor runner engine kernel bootstrap startup setup root private protected
+  authenticated unauthenticated guest only async sync default detail list form
+  modal dialog drawer sheet table card button input item row column cell header
+  footer sidebar nav navigation menu tab panel section step create edit update
+  delete remove get set add show find all one by id with from for and the of to
+  in on atom molecule organism client-only server-only error exception logger
+  logging log metric monitoring telemetry security initializer xcodeproj xcworkspace
+  xcasset registrant res
+  manifest flutter skeleton cursor custom definition universal
+  has have you your copy generate reset import export populate confirm change
+  start stop end save load open close send sync check verify resolve fetch
+  handle make run should can will not are was link batch
+  advanced simple basic`.split(/\s+/).filter(Boolean)
+);
+var AMBIGUOUS = new Set(
+  `template form task job event plugin extension integration policy theme image
+  asset resource request schedule page state step section card setup language
+  translation queue store build setting security sample validation example admin`.split(/\s+/)
+);
+
+// ../../../src/usecases/build-product-map.ts
+var RETRY_AFTER_MS = 10 * 6e4;
+
+// ../../../src/usecases/run-kb-writes.ts
+var LEASE_MS = 10 * 6e4;
+var RETRY_AFTER_MS2 = 10 * 6e4;
+
 // ../../../src/usecases/build-guide-blocks.ts
 function summarizeFacts(facts) {
   const by = (kind) => facts.filter(
@@ -25993,51 +26122,6 @@ var GIVE_UP_AFTER_MS = 60 * 6e4;
 var MIRROR_LEASE_MS = 2 * 6e4;
 var STOP_SHOWING_AFTER_MS = 24 * 60 * 6e4;
 
-// ../../../src/usecases/draft-product-map.ts
-var STRUCTURE = new Set(
-  `src source app apps application lib libs library package pkg cmd internal
-  external main core common shared share base generic general global misc other
-  util utility helper tool tooling support server client frontend backend web
-  mobile native desktop ios android macos linux window browser node api apis rest
-  graphql gql trpc rpc grpc http https socket websocket endpoint handler
-  middleware router route routing controller model view viewmodel presenter
-  serializer blueprint policy policie decorator concern validator validation
-  schema entity entitie dto dao repository repositorie repo service usecase use
-  case domain infrastructure infra adapter port provider factory interface
-  abstract implementation impl module feature component widget screen page layout
-  container element primitive ui ux design system theme style styling css asset
-  image icon font public static resource template partial fragment hook context
-  store state redux action reducer selector slice query querie mutation
-  subscription resolver loader fetcher request response type typing constant
-  enum config configuration setting env environment i18n locale translation lang
-  language db database data migration migrate seed prisma drizzle sql orm redis
-  cache queue worker job task cron schedule scheduler event listener consumer
-  producer publisher script bin build generated gen vendor third party plugin
-  extension integration sdk remix next nuxt svelte react vue angular rails django
-  flask express nest spring laravel java kotlin swift dart python ruby golang com
-  org io net dev test testing spec mock fixture stub e2e example sample demo doc
-  docs documentation storybook new old legacy v1 v2 v3 v4 beta index init
-  manager management wrapper builder parser formatter converter mapper transformer
-  processor runner engine kernel bootstrap startup setup root private protected
-  authenticated unauthenticated guest only async sync default detail list form
-  modal dialog drawer sheet table card button input item row column cell header
-  footer sidebar nav navigation menu tab panel section step create edit update
-  delete remove get set add show find all one by id with from for and the of to
-  in on atom molecule organism client-only server-only error exception logger
-  logging log metric monitoring telemetry security initializer xcodeproj xcworkspace
-  xcasset registrant res
-  manifest flutter skeleton cursor custom definition universal
-  has have you your copy generate reset import export populate confirm change
-  start stop end save load open close send sync check verify resolve fetch
-  handle make run should can will not are was link batch
-  advanced simple basic`.split(/\s+/).filter(Boolean)
-);
-var AMBIGUOUS = new Set(
-  `template form task job event plugin extension integration policy theme image
-  asset resource request schedule page state step section card setup language
-  translation queue store build setting security sample validation example admin`.split(/\s+/)
-);
-
 // ../../../src/usecases/check-repository.ts
 var OVERLAP_MS = 10 * 6e4;
 var HISTORY_LOOKBACK = HISTORY_LENGTH * 3;
@@ -26048,10 +26132,10 @@ var CHECK_LEASE_MS = 2 * 6e4;
 var MAP_LEASE_MS = 10 * 6e4;
 
 // ../../../src/usecases/session-reads.ts
-var LEASE_MS = 8 * 6e4;
+var LEASE_MS2 = 8 * 6e4;
 
 // ../../../src/usecases/automatic-start.ts
-var LEASE_MS2 = 5 * 6e4;
+var LEASE_MS3 = 5 * 6e4;
 var TRY_LINEAR_FOR_MS = 60 * 6e4;
 
 // ../../../src/usecases/setup-try-script.ts
@@ -31359,6 +31443,7 @@ async function draftGuidesForRepo(params) {
   let pushed = 0;
   let skipped = 0;
   let failed = 0;
+  const collected = [];
   for (const c of candidates) {
     const key = `${c.domainKey}/${c.node.key}`;
     try {
@@ -31379,6 +31464,28 @@ async function draftGuidesForRepo(params) {
         closureFiles: selected.files.map((f) => f.path),
         reached: selected.reached
       });
+      collected.push({
+        page: {
+          c,
+          files: selected.files.map((f) => ({
+            path: f.path,
+            contentHash: f.contentHash
+          }))
+        },
+        words: areaWords(c.node.key, c.node.name),
+        facts
+      });
+    } catch (e) {
+      failed++;
+      log3(
+        `\u274C ${key} \xB7 ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`
+      );
+    }
+  }
+  for (const { page, facts } of placeSharedTables(collected)) {
+    const { c, files } = page;
+    const key = `${c.domainKey}/${c.node.key}`;
+    try {
       const feature = {
         repoSlug,
         domainKey: c.domainKey,
@@ -31390,10 +31497,7 @@ async function draftGuidesForRepo(params) {
       };
       const bundle = compileDraftGuideBundle({
         feature,
-        files: selected.files.map((f) => ({
-          path: f.path,
-          contentHash: f.contentHash
-        })),
+        files,
         facts,
         commitSha: head,
         dirty: dirty ?? false,

@@ -19872,6 +19872,8 @@ var PLANS = {
     seatLimit: 3,
     repoLimit: 1,
     featureLimit: 5,
+    shortGuideLimit: 10,
+    shortGuideBudgetCents: 500,
     mergeLimit: 100,
     // ESTIMATE, not measured on the current model (see MERGE_COST_CENTS): 100
     // merges $14-22, the first 50 on connecting $7-11, and 5 scans about $25.
@@ -19885,6 +19887,8 @@ var PLANS = {
     seatLimit: UNLIMITED,
     repoLimit: UNLIMITED,
     featureLimit: UNLIMITED,
+    shortGuideLimit: UNLIMITED,
+    shortGuideBudgetCents: 3e3,
     mergeLimit: 500,
     // $70-112 to read, by the same estimate
     // What the plan costs. The merges leave at least $138 of it for the first 50

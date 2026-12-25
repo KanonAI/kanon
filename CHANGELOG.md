@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.38.0 — 2026-12-25
+
+**A fact sheet says what it is.** The page Kanon makes before anyone scans a
+feature no longer opens with "X is part of the Y domain."
+
+- **It opens with the feature's description**, or says that nothing has been
+  written yet and how many files the facts were collected from.
+- **What you can do there comes first**, where the map lists it. The collected
+  facts follow.
+- **A table used all over the product appears only on the pages whose name it
+  carries**, and not on every page that reads it.
+- **A key or password pasted into the code is listed without its value.** The
+  page shows that there is an `API_KEY` and where; `[hidden]` stands in for
+  what it is, here and on the server.
+
 ## 0.37.0 — 2026-12-25
 
 **Kanon reads a ticket before an agent starts on it.** Where an admin has turned
