@@ -19847,6 +19847,13 @@ function computeReachableSet(input) {
 }
 var rank = (r) => r === "seed" ? 0 : r === "calls-in" ? 1 : 2;
 
+// ../../../src/domain/worker/worker-task.ts
+var CODE_CHANGING_TASK_TYPES = ["work_change", "work_followup"];
+var PAUSABLE_TASK_TYPES = [
+  ...CODE_CHANGING_TASK_TYPES,
+  "work_scope"
+];
+
 // ../../../src/domain/worker/runner.ts
 var DISPATCH_UNCLAIMED_TIMEOUT_SECONDS = 15 * 60;
 
@@ -20006,8 +20013,10 @@ var NEEDED = {
 };
 
 // ../../../src/domain/worker/agent-session.ts
+var LEFT_OPEN_WATCH_MS = 30 * 24 * 60 * 6e4;
 var FRESH_MS = 2 * 60 * 6e4;
 var LATER_MS = 10 * 6e4;
+var LEFT_OPEN_MS = 60 * 6e4;
 
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
@@ -20041,6 +20050,9 @@ var PACKAGES = [
     "*.githubusercontent.com"
   ].map((host) => ({ host, allow: "any" }))
 ];
+
+// ../../../src/domain/worker/setup-try.ts
+var TRY_MAX_MS = 25 * 6e4;
 
 // src/scan/graph.ts
 import { readFile as readFile3 } from "node:fs/promises";

@@ -42,6 +42,20 @@ it touches, and any failed checks, review or messages behind it.
 - **A brief** → this run is one turn of a session Kanon is following: it watches
   the pull request and starts another run when there is more to do. Then:
   - Take the ticket from `brief.ticket`; skip the lookup in step 1.
+  - **`brief.scope`, when it is not null, was settled before this run started**,
+    and you build exactly that. It is also in `brief.ticket.body` under
+    "Approved scope". Where it and the rest of the ticket disagree, the scope
+    counts.
+    - `note.change` is what will be true afterwards, and `note.checks` is how
+      you show it. For a bug, write the first check as a test and see it fail
+      before you fix anything.
+    - Leave everything in `note.leaveAlone` as it is.
+    - `decisions` were made by people. Do not reopen or reinterpret one.
+    - Go with `assumptions`. When the code shows that one is wrong, or that the
+      scope does not fit in one pull request, do not widen the work by yourself:
+      say so in `note`, and ask when you cannot go on without an answer.
+    - `open` holds questions nobody answered. Take the narrowest reading and
+      name it in the pull request.
   - `brief.guidelines` is how this team wants its agents to work, the most
     general first. Follow all of it; where two disagree, the later one counts.
     The repository's own CLAUDE.md and AGENTS.md come before it, and this file
@@ -413,9 +427,21 @@ git commit -m "{type}: {description} ({linear-id})"
 git push -u origin {branchName}
 ```
 
-Write `.pr-body.md`:
+Write `.pr-body.md`. It opens with "Scope and assumptions" when `brief.scope`
+is not null; leave that section out otherwise:
 
 ```markdown
+## Scope and assumptions
+{brief.scope.note.change}
+
+**Leave alone:** {note.leaveAlone, as one line}
+
+**Decided**
+- {question} {answer} ({by})
+
+**Assumed**
+- {each assumption, and each one you made yourself while building}
+
 ## What
 One-line summary.
 

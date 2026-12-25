@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.37.0 — 2026-12-25
+
+**Kanon reads a ticket before an agent starts on it.** Where an admin has turned
+that on, a ticket handed to Kanon in Linear is first read here, next to the code.
+Kanon then shows a short scope on the ticket: what changes, what stays as it is
+and how to check it. A clear ticket starts at once. An unclear one gets a
+question with choices, and the answer starts the work, whether it is one of the
+choices or in somebody's own words. Update the server first.
+
+- **It only reads.** The run can read and search files in the repository. It has
+  no shell, no network and no branch, and it ignores the repository's own Claude
+  settings. The scope it writes is all that leaves the machine.
+- **It is short.** Up to 8 minutes and at most $2 at API prices, on the same
+  Claude account as the agent. `KANON_SCOPE_MODEL` chooses the model.
+- **The agent builds what was settled.** The scope and every decision are in its
+  brief, and its pull request opens with "Scope and assumptions".
+
 ## 0.36.0 — 2026-12-24
 
 **Specialists read an agent's work before it is pushed.** Security, Clean code,
