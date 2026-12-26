@@ -31,6 +31,31 @@ created and checked out that branch in a dedicated worktree — **skip
 `git checkout -b` entirely** and work on the current branch. Use
 `$KANON_TASK_BRANCH` as `{branchName}` everywhere (push, PR head).
 
+### The time limit
+
+When the env var `KANON_TASK_ENDS_AT` is set, the worker stops this run at that
+time (UTC), whatever it is doing. **Then nobody gets any of it**: nothing is
+pushed and no pull request opens, even when the handoff is written, because a
+stopped run counts as unfinished. See how long you have before you start, and
+again before anything slow (an install, browser tests, a full suite):
+
+```bash
+date -u +%FT%TZ; echo "$KANON_TASK_ENDS_AT"
+```
+
+- **Make the change first**, with the tests that cover it. Run those while you
+  work, and no others.
+- Run the whole suite once at most, at the end, and only when it fits in what is
+  left. The checks on the pull request usually run all of it again. Give a slow
+  command a time limit of its own.
+- **Do not chase a test that is not yours.** One that also fails without your
+  change, or fails once and then passes, was like that before. Name it under
+  "Notes for reviewer" and go on.
+- **Write `.kanon/handoff.json` and stop with at least 5 minutes left**, checked
+  or not. What you did not run or did not finish goes in the pull request (in
+  `note` on a follow-up run), and `draft` stays `true`. The next run can finish a
+  draft that says so. It cannot finish work that nobody received.
+
 ### The brief
 
 When the env var `KANON_TASK_ID` is set, **call `kanon_get_brief` before
@@ -41,6 +66,11 @@ it touches, and any failed checks, review or messages behind it.
   written.
 - **A brief** → this run is one turn of a session Kanon is following: it watches
   the pull request and starts another run when there is more to do. Then:
+  - **`brief.problem`, when it is not null, is why the run before this one ended
+    without a result.** Do not let this one end the same way. If it ran out of
+    time, plan for less: the change, the tests that cover it, the handoff. If a
+    file was refused, leave that file alone. Look at what is there before you
+    start (see "Resuming an interrupted run"): often it is nothing.
   - Take the ticket from `brief.ticket`; skip the lookup in step 1.
   - **`brief.scope`, when it is not null, was settled before this run started**,
     and you build exactly that. It is also in `brief.ticket.body` under
@@ -130,9 +160,11 @@ reason is handed to a person.
 ## Resuming an interrupted run
 
 A worker run can die mid-slice: a lost lease, a killed daemon, a provider
-fault. The daemon reattaches the same worktree on the next attempt, so **the
-working tree you wake up in may already hold work** — commits, uncommitted
-edits, a plan file. Never assume you are starting clean:
+fault, the time limit. On somebody's own machine the daemon reattaches the same
+worktree on the next attempt, so **the working tree you wake up in may already
+hold work** — commits, uncommitted edits, a plan file. On a machine of Kanon's
+the next attempt gets a new machine, with only what was pushed. Never assume
+either one:
 
 1. `git status` and `git log --oneline origin/main..HEAD` before writing code.
    Finish what is there rather than redoing it.
@@ -374,7 +406,8 @@ npm test            # run the relevant test suite
 ```
 
 All must pass. Max 3 fix-and-verify cycles. If you can't make it green
-in 3 tries, stop and report what's failing.
+in 3 tries, stop and report what's failing. In a run with a time limit, the
+limit comes first: see "The time limit".
 
 ## 6. Self-review
 
@@ -499,7 +532,8 @@ pull request is merged, not when it is opened, and Kanon sees that itself.
 - **No changes found:** inform user plainly.
 - **Confirmation declined:** stop, don't mark implementing.
 - **Verification fails 3x:** leave branch, don't open PR, report failures.
-  Leave change as "implementing."
+  Leave change as "implementing." In a run with a time limit, hand over a draft
+  that says what fails: nobody can get at this branch once the run is over.
 - **Git conflicts:** don't force-push. Tell the user to resolve manually.
 - **Missing `gh`:** commit + push, give the user the PR command.
 - **A git write is denied:** you are almost certainly daemon-driven — write

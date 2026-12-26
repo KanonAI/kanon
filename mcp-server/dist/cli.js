@@ -9062,6 +9062,11 @@ async function preflight(repoRoot2) {
     }
   }
 }
+var minutesFrom = (setting, otherwise) => {
+  const minutes = Number(setting);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : otherwise;
+};
+var endsAt = (ms) => `${new Date(Date.now() + ms).toISOString().slice(0, 19)}Z`;
 function buildPrompt(task, resuming) {
   const suffix = resuming ? " \u2014 resuming an interrupted run: re-read the plan and the working tree, then continue from the first unfinished step" : "";
   switch (task.type) {
@@ -9227,8 +9232,9 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {})
         });
       }
       const defaultTimeout = task.type === "scan" ? task.payload.feature ? 45 : 240 : task.type === "discover" ? 60 : DEFAULT_TASK_TIMEOUT_MINUTES;
-      const timeoutMinutes = Number(
-        process.env.KANON_TASK_TIMEOUT_MINUTES ?? defaultTimeout
+      const timeoutMinutes = minutesFrom(
+        process.env.KANON_TASK_TIMEOUT_MINUTES,
+        defaultTimeout
       );
       let timedOut = false;
       let stalled = false;
@@ -9275,12 +9281,13 @@ async function executeTask(api, workerId, repoRoot2, task, cliJsPath, opts = {})
         KANON_TASK_ID: task.id,
         KANON_WORKER_ID: workerId
       };
+      const envFor = (ms) => ({ ...sessionEnv, KANON_TASK_ENDS_AT: endsAt(ms) });
       child = spawn3(
         "claude",
         sessionArgs(buildPrompt(task, handle.reused), resumeId),
         {
           cwd: worktree,
-          env: sessionEnv,
+          env: envFor(timeoutMinutes * 6e4),
           // Its own process group. Sharing ours meant a SIGTERM aimed at the
           // daemon — a closing terminal, a service manager — reached the
           // session too and killed the work, while the daemon was still logging
@@ -9354,7 +9361,7 @@ ${line}`;
         const ran = await runClaude({
           args: sessionArgs(prompt, sessionId),
           cwd: worktree,
-          env: sessionEnv,
+          env: envFor(ms),
           ms,
           signal: stopping.signal,
           onLine: (line) => {
@@ -9560,7 +9567,7 @@ ${line}`;
       }
       const worktree = handle.dir;
       push({ kind: "status", label: "drafting fact sheets for all approved features" });
-      const timeoutMinutes = Number(process.env.KANON_TASK_TIMEOUT_MINUTES ?? 15);
+      const timeoutMinutes = minutesFrom(process.env.KANON_TASK_TIMEOUT_MINUTES, 15);
       let timedOut = false;
       let stalled = false;
       child = spawn3(process.execPath, [cliJsPath, "draft-guide", "--all"], {

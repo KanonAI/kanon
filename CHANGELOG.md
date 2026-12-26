@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.42.0 — 2026-12-26
+
+**An agent knows when its time is up.** The worker stops a run after 30 minutes,
+and nothing it did is pushed then. The agent was never told, so a fix that was
+ready early could be lost to tests that ran on and on. Nothing to set up.
+
+- **It plans for the limit.** It makes the change first, runs the tests that
+  cover it, and leaves tests alone that already failed now and then. It hands
+  over with 5 minutes left. What it could not check by then is in the pull
+  request, which stays a draft.
+- **The next run is told why the last one ended**, so that it does not end the
+  same way.
+- **A mistake in `KANON_TASK_TIMEOUT_MINUTES` no longer stops every run as it
+  starts.** The usual limit counts when the value is empty or not a number.
+
 ## 0.41.0 — 2026-12-26
 
 **Trying an agent's work no longer presses the wrong thing.** A check could ask
