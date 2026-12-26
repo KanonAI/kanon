@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.41.0 — 2026-12-26
+
+**Trying an agent's work no longer presses the wrong thing.** A check could ask
+for another page and for a button in one go. The button was then looked for on
+the new page, and whatever stood in its place there was pressed. Nothing to set
+up.
+
+- **A press meant for a page that is no longer open is refused.** The same goes
+  for typing. The record says that nothing was done, and the check goes on with
+  the page that is open.
+- **The README says that the plugin is public.** It used to ask for access to a
+  private repository, which nobody needs.
+
 ## 0.40.0 — 2026-12-26
 
 **An agent no longer ticks off its own work.** Its pull request still lists what

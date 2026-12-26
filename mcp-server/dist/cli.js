@@ -26926,6 +26926,7 @@ var AMBIGUOUS = new Set(
 
 // ../../../src/usecases/build-product-map.ts
 var RETRY_AFTER_MS = 10 * 6e4;
+var FINISH_LEASE_MS = 10 * 6e4;
 
 // ../../../src/usecases/run-kb-writes.ts
 var LEASE_MS = 10 * 6e4;

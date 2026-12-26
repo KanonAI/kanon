@@ -32,9 +32,9 @@ discovery. You do **not** need to pre-configure anything; the `server_url` /
 `api_token` / `repo_slug` install prompts are optional overrides (see
 [Configuration](#configuration)).
 
-The marketplace is a private repo: you need GitHub read access and a git
-credential helper (`gh auth setup-git`). If background marketplace updates
-fail over HTTPS, set `CLAUDE_CODE_PLUGIN_KEEP_MARKETPLACE_ON_FAILURE=1`.
+The marketplace is a public repo, so you need no special access to install
+the plugin. If background marketplace updates fail over HTTPS, set
+`CLAUDE_CODE_PLUGIN_KEEP_MARKETPLACE_ON_FAILURE=1`.
 
 Requirements: **node ≥ 20** on PATH. The **Claude in Chrome** extension (with
 access granted to your app's site) is only needed for the optional

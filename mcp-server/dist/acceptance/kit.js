@@ -10110,12 +10110,12 @@ var ZodSet = class _ZodSet extends ZodType {
     const valueType = this._def.valueType;
     function finalizeSet(elements2) {
       const parsedSet = /* @__PURE__ */ new Set();
-      for (const element2 of elements2) {
-        if (element2.status === "aborted")
+      for (const element of elements2) {
+        if (element.status === "aborted")
           return INVALID;
-        if (element2.status === "dirty")
+        if (element.status === "dirty")
           status.dirty();
-        parsedSet.add(element2.value);
+        parsedSet.add(element.value);
       }
       return { status: status.value, value: parsedSet };
     }
@@ -14827,6 +14827,7 @@ var isThisMachine = (hostname) => hostname === "localhost" || hostname === "[::1
 var NOBODY = "nobody";
 var PATIENCE = { open: 2e4, press: 5e3, ask: 15e3, settle: 8e3 };
 var QUIET_MS = 600;
+var READ_MS = 1e4;
 var People = class {
   constructor(config2, patience) {
     this.config = config2;
@@ -14834,6 +14835,8 @@ var People = class {
   }
   #browser = null;
   #seats = /* @__PURE__ */ new Map();
+  /** Over all of them, so that a ref of one person's page is none of another's. */
+  #pages = 0;
   /** Whether an address is part of the test: this machine, under any name. */
   isHere(url) {
     return !/^(https?|wss?):$/.test(url.protocol) || isThisMachine(url.hostname) || Object.hasOwn(this.config.map, url.hostname);
@@ -14861,7 +14864,12 @@ var People = class {
       serviceWorkers: "block",
       ...session ? { storageState: session } : {}
     });
-    const seat = new Seat(context, this.patience, (url) => this.isHere(url));
+    const seat = new Seat(
+      context,
+      this.patience,
+      (url) => this.isHere(url),
+      () => `p${++this.#pages}`
+    );
     await seat.start();
     return seat;
   }
@@ -14877,10 +14885,11 @@ var People = class {
   }
 };
 var Seat = class {
-  constructor(context, patience, isHere) {
+  constructor(context, patience, isHere, newMark) {
     this.context = context;
     this.patience = patience;
     this.isHere = isHere;
+    this.newMark = newMark;
   }
   /** The tabs that are open, the one in front last. */
   #tabs = [];
@@ -14893,6 +14902,8 @@ var Seat = class {
   /** Outside, and by a redirect, which no route gets to see. */
   #sentTo = null;
   #lateBy = 0;
+  /** What the refs of a page begin with, by when that page began. */
+  #marks = /* @__PURE__ */ new Map();
   async start() {
     const { context } = this;
     context.on("page", (page) => this.#adopt(page));
@@ -14920,6 +14931,29 @@ var Seat = class {
   }
   get page() {
     return this.#tabs.at(-1);
+  }
+  /**
+   * What a ref stands for. Throws unless the page it was read on is in front.
+   *
+   * The browser numbers what is on a page from the start each time, so "e12" is
+   * something else on the next one. A checker asks for several things at once,
+   * and what it wants to press may be gone by the time it is its turn.
+   */
+  async element(ref) {
+    const [, mark, its] = /^(p\d+)((?:f\d+)?e\d+)$/.exec(ref) ?? [];
+    if (!its) throw new Error("there is no such ref. Take one from the last look");
+    if (mark !== await this.#mark()) {
+      throw new Error("that ref is not from the page that is open now, so nothing was done");
+    }
+    return this.page.locator(`aria-ref=${its}`);
+  }
+  /** Of the page in front. The same page loaded again is another one. A frame in it
+   *  that loads again by itself is not told apart. */
+  async #mark() {
+    const began = await this.page.locator(":root").evaluate(() => performance.timeOrigin, null, { timeout: READ_MS });
+    const mark = this.#marks.get(began) ?? this.newMark();
+    this.#marks.set(began, mark);
+    return mark;
   }
   /** Hold back what pages ask for, so that what they show meanwhile can be seen. */
   beLate(seconds) {
@@ -14968,9 +15002,11 @@ var Seat = class {
     }
     const { page } = this;
     const files = await Promise.all(this.#files);
+    const mark = await this.#mark();
+    const shown = await page.ariaSnapshot({ mode: "ai", timeout: READ_MS });
     const text = [
       ...this.#notes.map((n) => `Note: ${n}`),
-      this.#withoutPasswords(await page.ariaSnapshot({ mode: "ai", timeout: 1e4 })),
+      this.#withoutPasswords(shown.replace(REFS, `[ref=${mark}$1]`)),
       ...files
     ].join("\n");
     this.#notes = [];
@@ -15050,6 +15086,7 @@ ${readable(readFileSync3(path), null)}`,
     });
   }
 };
+var REFS = /\[ref=((?:f\d+)?e\d+)\]/g;
 var isPassword = (field, timeout) => field.evaluate((e) => e.type === "password", null, { timeout });
 var tagOf = (field, timeout) => field.evaluate((e) => e.tagName, null, { timeout });
 var isWholePage = (request) => request.isNavigationRequest() && !frameOf(request)?.parentFrame();
@@ -15160,7 +15197,7 @@ function openKit(config2, patience = PATIENCE) {
   const app = external_exports.enum(apps).optional().describe("Which app. Left out, it is the first");
   const which = apps.length > 1 ? { app } : {};
   const path = external_exports.string().describe("A path of the app, like /settings?tab=team");
-  const ref = external_exports.string().describe("The ref of the element in the last look, like e12");
+  const ref = external_exports.string().describe("The ref of the element in the last look, like p3e12");
   const what = external_exports.string().describe("What this is, in a few plain words, for the person who reads the record");
   const addressOf = (given, name = apps[0]) => {
     const origin = config2.apps[name];
@@ -15198,7 +15235,7 @@ function openKit(config2, patience = PATIENCE) {
     { as, ref, what },
     (given) => onPage(
       { tool: "click", who: given.as, did: `Pressed: ${given.what}` },
-      (seat) => element(seat, given.ref).click({ timeout: patience.press })
+      async (seat) => (await seat.element(given.ref)).click({ timeout: patience.press })
     )
   );
   tool(
@@ -15212,11 +15249,11 @@ function openKit(config2, patience = PATIENCE) {
       what
     },
     async ({ text, enter = false, ...given }) => {
-      const secret = await people.seat(given.as).then((seat) => isPassword(element(seat, given.ref), patience.press)).catch(() => true);
+      const secret = await people.seat(given.as).then(async (seat) => isPassword(await seat.element(given.ref), patience.press)).catch(() => true);
       const typed = secret ? "something hidden" : `"${text.slice(0, 200)}"`;
       return onPage(
         { tool: "type", who: given.as, did: `Typed ${typed} into: ${given.what}` },
-        (seat) => seat.type(element(seat, given.ref), text, enter)
+        async (seat) => seat.type(await seat.element(given.ref), text, enter)
       );
     }
   );
@@ -15228,7 +15265,8 @@ function openKit(config2, patience = PATIENCE) {
       { tool: "picture", who: given.as, did: "Took a picture of the page" },
       async (seat) => {
         if (!given.ref) return;
-        await element(seat, given.ref).scrollIntoViewIfNeeded({ timeout: patience.press });
+        const element = await seat.element(given.ref);
+        await element.scrollIntoViewIfNeeded({ timeout: patience.press });
       },
       { picture: true }
     )
@@ -15352,7 +15390,6 @@ function next(text) {
   return text.kept.slice(from, to);
 }
 var rest = (id, text) => text.given < text.kept.length ? [`(cut here, ${text.given} of ${text.length} characters. Read on with more, step ${id})`] : text.given < text.length ? ["(it goes on, but no more of it can be read)"] : [];
-var element = (seat, ref) => seat.page.locator(`aria-ref=${ref.replace(/[^\w-]/g, "")}`);
 var basic = (id, secret) => `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`;
 var described = ({ type, text }) => type ? `${type}
 ${text}` : text;
