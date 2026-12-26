@@ -6693,14 +6693,17 @@ var insideRepository = (path) => {
   return p.length > 0 && p.length <= 300 && !/[\s\\:`<>]/.test(p) && !p.startsWith("/") && !p.split("/").includes("..");
 };
 
+// ../../../src/domain/worker/run-failure.ts
+var isOutOfCredit = (why) => why !== null && /credit balance is too low/i.test(why);
+
 // src/daemon/reader.ts
-var readerArgs = (reader) => [
+var readerArgs = (reader) => argsOf(reader, ["--tools", "Read,Grep,Glob"]);
+var argsOf = (reader, tools) => [
   "-p",
   // No shell and no network, no files outside this folder, and none of the
   // settings, hooks and servers the repository could have been given.
   "--restricted",
-  "--tools",
-  "Read,Grep,Glob",
+  ...tools,
   "--strict-mcp-config",
   "--disable-slash-commands",
   "--no-session-persistence",
@@ -6728,6 +6731,8 @@ function answerOf(ran, budgetUsd) {
   if (result?.subtype === "error_max_budget_usd") {
     return no(`it reached its limit of $${budgetUsd}`, false);
   }
+  const text2 = typeof result?.result === "string" ? result.result : null;
+  if (ran.code !== 0 && isOutOfCredit(text2)) return no("Credit balance is too low", false);
   const said = result?.structured_output;
   return ran.code === 0 && said && typeof said === "object" ? { ok: true, said, usd } : no(NO_ANSWER);
 }
@@ -6748,6 +6753,11 @@ async function twice(attempt, minutes) {
   const two = await attempt(left, one);
   return { ...two, usd: one.usd + two.usd };
 }
+var twiceWithin = (limit, attempt) => twice(async (ms, failed) => {
+  const left = Math.round((limit.usd - (failed?.usd ?? 0)) * 100) / 100;
+  const one = await attempt(left, ms, failed);
+  return one.ok || one.usd < limit.usd / 2 ? one : { ...one, again: false };
+}, limit.minutes);
 var between = (name, marker, text2) => text2.trim() ? [`<${name}-${marker}>`, text2.trim(), `</${name}-${marker}>`, ""] : [];
 
 // src/daemon/shape-prompts.ts
@@ -6857,7 +6867,8 @@ var LEVELS = {
   }
 };
 var REPLIED = [
-  "What you hand back can start the work, so look at each answer under decided first. A reply is no answer when it asks you something, tells you to wait, leaves it to somebody else or talks about something else, in any language. Ask that question again then, with the same key.",
+  "What you hand back can start the work, so look first at each answer under decided and at the newest messages. A reply is no answer when it asks you something, tells you to wait, leaves it to somebody else or talks about something else, in any language. Ask that question again then, with the same key.",
+  "An answer is what their own words say. When a reply leaves a question to somebody else or says nothing about it, nobody has answered it. Give it back under questions, even when the code, a document or your assumption would settle it.",
   "In the text of a question, do not say when work starts or what happens without a reply."
 ];
 function scopeMessage(brief, marker) {
@@ -6866,7 +6877,7 @@ function scopeMessage(brief, marker) {
   const { ticket } = brief;
   return [
     brief.scope === null ? "Scope this ticket." : "This ticket has a scope. Bring it up to date with what people decided and wrote since.",
-    ...brief.settled.length === 0 ? [] : REPLIED,
+    ...brief.scope === null ? [] : REPLIED,
     LEVELS[brief.level][brief.levelChosen ? "chosen" : "filed"],
     ...brief.problem === null ? [] : ["The last try could not be used. What was wrong with it is under last-try."],
     "",
@@ -6930,13 +6941,12 @@ var scopeArgs = (budgetUsd) => readerArgs({
 });
 function scopeTicket(opts) {
   const run = opts.run ?? ((budgetUsd, input, ms) => runClaude({ args: scopeArgs(budgetUsd), cwd: opts.dir, input, ms, signal: opts.signal }));
-  return twice(async (ms, failed) => {
-    const left = Math.round((SCOPE_BUDGET_USD - (failed?.usd ?? 0)) * 100) / 100;
+  const limit = { usd: SCOPE_BUDGET_USD, minutes: SCOPE_MINUTES };
+  return twiceWithin(limit, async (budgetUsd, ms, failed) => {
     const brief = failed === null ? opts.brief : { ...opts.brief, problem: failed.why };
     const marker = randomBytes(8).toString("hex");
-    const read = understood(await run(left, scopeMessage(brief, marker), ms), left);
-    return read.ok || read.usd < SCOPE_BUDGET_USD / 2 ? read : { ...read, again: false };
-  }, SCOPE_MINUTES);
+    return understood(await run(budgetUsd, scopeMessage(brief, marker), ms), budgetUsd);
+  });
 }
 function understood(ran, budgetUsd) {
   const answer = answerOf(ran, budgetUsd);
@@ -6959,6 +6969,235 @@ import { execFile as execFile3 } from "node:child_process";
 import { readFileSync as readFileSync7, rmSync as rmSync3 } from "node:fs";
 import { join as join8 } from "node:path";
 import { promisify as promisify3 } from "node:util";
+
+// ../../../src/domain/worker/pull-request-section.ts
+var begin = (name) => `<!-- kanon:${name} -->`;
+var end = (name) => `<!-- /kanon:${name} -->`;
+var section = (name, lines2) => [begin(name), ...lines2, end(name)].join("\n");
+function withSection(body, text2) {
+  const name = /^<!-- kanon:([a-z]+) -->/.exec(text2)?.[1] ?? "";
+  const from = body.indexOf(begin(name));
+  const to = body.indexOf(end(name), from);
+  return from === -1 || to === -1 ? `${body.trimEnd()}
+
+${text2}
+` : `${body.slice(0, from)}${text2}${body.slice(to + end(name).length)}`;
+}
+var inline = (s) => s.replace(/\s+/g, " ").replace(/[<>]/g, (c) => c === "<" ? "&lt;" : "&gt;").replace(/([[\]*_`])/g, "\\$1").replace(/@(?=\w)/g, "@\u200B").trim();
+
+// src/daemon/handoff.ts
+var execFileAsync2 = promisify3(execFile3);
+var HANDOFF_FILE = ".kanon/handoff.json";
+var str = (v) => typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
+function readHandoff(worktree) {
+  let raw;
+  try {
+    raw = readFileSync7(join8(worktree, HANDOFF_FILE), "utf8");
+  } catch {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const o = parsed;
+  const commitMessage = str(o.commitMessage);
+  const prTitle = str(o.prTitle);
+  const prBody = str(o.prBody);
+  if (!commitMessage || !prTitle || !prBody) return null;
+  return { commitMessage, prTitle, prBody, draft: o.draft !== false };
+}
+var NOTE_MAX = 2e3;
+function readFollowUpHandoff(worktree) {
+  try {
+    const o = JSON.parse(
+      readFileSync7(join8(worktree, HANDOFF_FILE), "utf8")
+    );
+    return {
+      commitMessage: str(o?.commitMessage),
+      note: str(o?.note)?.slice(0, NOTE_MAX) ?? null,
+      verified: typeof o?.draft === "boolean" ? !o.draft : null
+    };
+  } catch {
+    return { commitMessage: null, note: null, verified: null };
+  }
+}
+var realRun = async (cmd, args2, cwd) => {
+  const { stdout } = await execFileAsync2(cmd, args2, { cwd, maxBuffer: 64e6 });
+  return stdout;
+};
+var WORK = ["--", ".", ":(exclude).kanon"];
+async function isDirty2(run, worktree) {
+  return (await run("git", ["status", "--porcelain", ...WORK], worktree)).trim().length > 0;
+}
+async function stageWork(run, worktree) {
+  const ignored = await run(
+    "git",
+    ["check-ignore", "--no-index", "--quiet", ".kanon"],
+    worktree
+  ).then(
+    () => true,
+    () => false
+    // how it says no
+  );
+  await run("git", ["add", "-A", ...ignored ? ["--", "."] : WORK], worktree);
+}
+async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
+  for (const ref of [`origin/${branch}`, `origin/${baseBranch}`]) {
+    try {
+      const out = await run("git", ["rev-list", "--count", `${ref}..HEAD`], worktree);
+      return Number(out.trim()) > 0;
+    } catch {
+    }
+  }
+  return false;
+}
+var ProtectedPathsError = class extends Error {
+  constructor(files) {
+    super(`it changed protected files: ${files.join(", ")}`);
+    this.files = files;
+    this.name = "ProtectedPathsError";
+  }
+};
+async function refuseProtected(worktree, protection, opts) {
+  const { patterns, baseBranch, before } = protection;
+  if (patterns.length === 0) return;
+  const run = opts.run ?? realRun;
+  const git4 = (args2) => run("git", args2, worktree);
+  await git4(["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${baseBranch}`]);
+  const heads = ["HEAD", ...await isMerging(worktree) ? ["MERGE_HEAD"] : []];
+  const base = (await git4(["merge-base", "FETCH_HEAD", ...heads])).trim();
+  const changedSince = async (commit) => {
+    const what = opts.of === "index" ? ["--cached", commit] : [commit, "HEAD"];
+    const out = await git4(["diff", "--name-only", "--no-renames", "-z", ...what, "--"]);
+    return out.split("\0").filter(Boolean);
+  };
+  let changed = protectedAmong(await changedSince(base), patterns);
+  if (changed.length > 0 && before !== null) {
+    const own = new Set(await changedSince(before));
+    changed = changed.filter((f) => own.has(f));
+  }
+  if (changed.length > 0) throw new ProtectedPathsError(changed);
+}
+async function landChange(opts) {
+  const { worktree, branch, baseBranch, handoff, log: log3 } = opts;
+  const run = opts.run ?? realRun;
+  const git4 = (args3) => run("git", args3, worktree);
+  const dirty = await isDirty2(run, worktree);
+  if (dirty) await stageWork(run, worktree);
+  if (opts.protection) {
+    await refuseProtected(worktree, opts.protection, { of: "index", run });
+  }
+  if (dirty) {
+    await git4(["commit", "--no-verify", "-m", handoff.commitMessage]);
+    log3(`committed on ${branch}: ${handoff.commitMessage.split("\n")[0]}`);
+  }
+  if (!dirty && !await hasUnpushedCommits(run, worktree, branch, baseBranch)) {
+    log3(`nothing to land on ${branch} \u2014 no changes and nothing unpushed`);
+    return null;
+  }
+  await git4(["push", "--no-verify", "-u", "origin", branch]);
+  log3(`pushed ${branch}`);
+  const existing = await viewPr(run, worktree);
+  if (existing) {
+    log3(`PR already open for ${branch}: ${existing.prUrl}`);
+    if (opts.section) await describeReviews({ ...opts, section: opts.section });
+    return existing;
+  }
+  const args2 = [
+    "pr",
+    "create",
+    "--base",
+    baseBranch,
+    "--head",
+    branch,
+    "--title",
+    handoff.prTitle,
+    "--body",
+    opts.section ? withSection(handoff.prBody, opts.section) : handoff.prBody
+  ];
+  let { draft } = handoff;
+  try {
+    await run("gh", draft ? [...args2, "--draft"] : args2, worktree);
+  } catch (e) {
+    if (!draft || !/draft pull requests are not supported/i.test(stderrOf(e))) throw e;
+    await run("gh", args2, worktree);
+    draft = false;
+    log3("this repository has no draft pull requests, so it was opened as an ordinary one");
+  }
+  const opened = await viewPr(run, worktree);
+  if (opened) log3(`opened PR ${opened.prUrl}${draft ? " (draft)" : ""}`);
+  return opened;
+}
+var stderrOf = (e) => String(e?.stderr ?? "");
+async function describeReviews(opts) {
+  const run = opts.run ?? realRun;
+  try {
+    const seen = await run("gh", ["pr", "view", "--json", "body"], opts.worktree);
+    const { body } = JSON.parse(seen);
+    const next = withSection(body ?? "", opts.section);
+    if (next !== body) await run("gh", ["pr", "edit", "--body", next], opts.worktree);
+  } catch (e) {
+    const why = stderrOf(e).trim() || (e instanceof Error ? e.message : String(e));
+    opts.log(`could not update the pull request's description: ${why.split("\n")[0]}`);
+  }
+}
+async function landFollowUp(opts) {
+  const { worktree, branch, log: log3 } = opts;
+  const run = opts.run ?? realRun;
+  const git4 = (args2) => run("git", args2, worktree);
+  const unmerged = await git4(["diff", "--name-only", "--diff-filter=U", "-z"]);
+  for (const file2 of unmerged.split("\0").filter(Boolean)) {
+    if (hasConflictMarkers(join8(worktree, file2))) {
+      throw new Error(`the conflict in ${file2} was not resolved`);
+    }
+  }
+  const open = await isDirty2(run, worktree) || await isMerging(worktree);
+  if (open) await stageWork(run, worktree);
+  if (opts.protection) {
+    await refuseProtected(worktree, opts.protection, { of: "index", run });
+  }
+  if (open) {
+    await git4(["commit", "--no-verify", "-m", opts.commitMessage]);
+    log3(`committed on ${branch}: ${opts.commitMessage.split("\n")[0]}`);
+  }
+  const ahead = await git4(["rev-list", "--count", `origin/${branch}..HEAD`]);
+  if (Number(ahead.trim()) === 0) return false;
+  await git4(["push", "--no-verify", "origin", branch]);
+  log3(`pushed ${branch}`);
+  return true;
+}
+function hasConflictMarkers(path) {
+  try {
+    return /^(<{7}|>{7}) /m.test(readFileSync7(path, "utf8"));
+  } catch {
+    return false;
+  }
+}
+async function viewPr(run, worktree) {
+  try {
+    const stdout = await run("gh", ["pr", "view", "--json", "url,number"], worktree);
+    const parsed = JSON.parse(stdout);
+    return parsed.url ? { prUrl: parsed.url, prNumber: parsed.number ?? 0 } : null;
+  } catch {
+    return null;
+  }
+}
+function clearHandoff(worktree) {
+  try {
+    rmSync3(join8(worktree, HANDOFF_FILE));
+  } catch {
+  }
+}
+
+// src/daemon/review.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join9 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 // ../../../src/domain/changes/classify-file.ts
 var SKIP = [
@@ -7206,8 +7445,6 @@ function reviewSummary({ findings, outcome, note }) {
   if (outcome === "read") return parts.length > 0 ? found : "Nothing found";
   return parts.length > 0 ? `Did not finish. ${found}` : "Did not finish";
 }
-var BEGIN = "<!-- kanon:specialists -->";
-var END = "<!-- /kanon:specialists -->";
 function pullRequestSection(standing, sessionUrl) {
   const lines2 = standing.flatMap((r) => {
     const quiet = (f) => r.specialist === "security" && (f.state === "open" || f.state === "left");
@@ -7218,240 +7455,15 @@ function pullRequestSection(standing, sessionUrl) {
       )
     ];
   });
-  return [
-    BEGIN,
+  return section("specialists", [
     "### Reviewed by specialists",
     "",
     ...lines2,
     "",
-    sessionUrl ? `Each one read this change for one thing only. [What they said, and how it compares with its ticket](${sessionUrl})` : "Each one read this change for one thing only.",
-    END
-  ].join("\n");
-}
-function withSection(body, section) {
-  const from = body.indexOf(BEGIN);
-  const to = body.indexOf(END, from);
-  return from === -1 || to === -1 ? `${body.trimEnd()}
-
-${section}
-` : `${body.slice(0, from)}${section}${body.slice(to + END.length)}`;
+    sessionUrl ? `Each one read this change for one thing only. [What they said, and how it compares with its ticket](${sessionUrl})` : "Each one read this change for one thing only."
+  ]);
 }
 var capital = (s) => s[0].toUpperCase() + s.slice(1);
-var inline = (s) => s.replace(/\s+/g, " ").replace(/[<>]/g, (c) => c === "<" ? "&lt;" : "&gt;").replace(/([[\]*_`])/g, "\\$1").replace(/@(?=\w)/g, "@\u200B").trim();
-
-// src/daemon/handoff.ts
-var execFileAsync2 = promisify3(execFile3);
-var HANDOFF_FILE = ".kanon/handoff.json";
-var str = (v) => typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
-function readHandoff(worktree) {
-  let raw;
-  try {
-    raw = readFileSync7(join8(worktree, HANDOFF_FILE), "utf8");
-  } catch {
-    return null;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object") return null;
-  const o = parsed;
-  const commitMessage = str(o.commitMessage);
-  const prTitle = str(o.prTitle);
-  const prBody = str(o.prBody);
-  if (!commitMessage || !prTitle || !prBody) return null;
-  return { commitMessage, prTitle, prBody, draft: o.draft !== false };
-}
-var NOTE_MAX = 2e3;
-function readFollowUpHandoff(worktree) {
-  try {
-    const o = JSON.parse(
-      readFileSync7(join8(worktree, HANDOFF_FILE), "utf8")
-    );
-    return {
-      commitMessage: str(o?.commitMessage),
-      note: str(o?.note)?.slice(0, NOTE_MAX) ?? null,
-      verified: typeof o?.draft === "boolean" ? !o.draft : null
-    };
-  } catch {
-    return { commitMessage: null, note: null, verified: null };
-  }
-}
-var realRun = async (cmd, args2, cwd) => {
-  const { stdout } = await execFileAsync2(cmd, args2, { cwd, maxBuffer: 64e6 });
-  return stdout;
-};
-var WORK = ["--", ".", ":(exclude).kanon"];
-async function isDirty2(run, worktree) {
-  return (await run("git", ["status", "--porcelain", ...WORK], worktree)).trim().length > 0;
-}
-async function stageWork(run, worktree) {
-  const ignored = await run(
-    "git",
-    ["check-ignore", "--no-index", "--quiet", ".kanon"],
-    worktree
-  ).then(
-    () => true,
-    () => false
-    // how it says no
-  );
-  await run("git", ["add", "-A", ...ignored ? ["--", "."] : WORK], worktree);
-}
-async function hasUnpushedCommits(run, worktree, branch, baseBranch) {
-  for (const ref of [`origin/${branch}`, `origin/${baseBranch}`]) {
-    try {
-      const out = await run("git", ["rev-list", "--count", `${ref}..HEAD`], worktree);
-      return Number(out.trim()) > 0;
-    } catch {
-    }
-  }
-  return false;
-}
-var ProtectedPathsError = class extends Error {
-  constructor(files) {
-    super(`it changed protected files: ${files.join(", ")}`);
-    this.files = files;
-    this.name = "ProtectedPathsError";
-  }
-};
-async function refuseProtected(worktree, protection, opts) {
-  const { patterns, baseBranch, before } = protection;
-  if (patterns.length === 0) return;
-  const run = opts.run ?? realRun;
-  const git4 = (args2) => run("git", args2, worktree);
-  await git4(["fetch", "--no-tags", "--refmap=", "origin", `refs/heads/${baseBranch}`]);
-  const heads = ["HEAD", ...await isMerging(worktree) ? ["MERGE_HEAD"] : []];
-  const base = (await git4(["merge-base", "FETCH_HEAD", ...heads])).trim();
-  const changedSince = async (commit) => {
-    const what = opts.of === "index" ? ["--cached", commit] : [commit, "HEAD"];
-    const out = await git4(["diff", "--name-only", "--no-renames", "-z", ...what, "--"]);
-    return out.split("\0").filter(Boolean);
-  };
-  let changed = protectedAmong(await changedSince(base), patterns);
-  if (changed.length > 0 && before !== null) {
-    const own = new Set(await changedSince(before));
-    changed = changed.filter((f) => own.has(f));
-  }
-  if (changed.length > 0) throw new ProtectedPathsError(changed);
-}
-async function landChange(opts) {
-  const { worktree, branch, baseBranch, handoff, log: log3 } = opts;
-  const run = opts.run ?? realRun;
-  const git4 = (args3) => run("git", args3, worktree);
-  const dirty = await isDirty2(run, worktree);
-  if (dirty) await stageWork(run, worktree);
-  if (opts.protection) {
-    await refuseProtected(worktree, opts.protection, { of: "index", run });
-  }
-  if (dirty) {
-    await git4(["commit", "--no-verify", "-m", handoff.commitMessage]);
-    log3(`committed on ${branch}: ${handoff.commitMessage.split("\n")[0]}`);
-  }
-  if (!dirty && !await hasUnpushedCommits(run, worktree, branch, baseBranch)) {
-    log3(`nothing to land on ${branch} \u2014 no changes and nothing unpushed`);
-    return null;
-  }
-  await git4(["push", "--no-verify", "-u", "origin", branch]);
-  log3(`pushed ${branch}`);
-  const existing = await viewPr(run, worktree);
-  if (existing) {
-    log3(`PR already open for ${branch}: ${existing.prUrl}`);
-    if (opts.section) await describeReviews({ ...opts, section: opts.section });
-    return existing;
-  }
-  const args2 = [
-    "pr",
-    "create",
-    "--base",
-    baseBranch,
-    "--head",
-    branch,
-    "--title",
-    handoff.prTitle,
-    "--body",
-    opts.section ? withSection(handoff.prBody, opts.section) : handoff.prBody
-  ];
-  let { draft } = handoff;
-  try {
-    await run("gh", draft ? [...args2, "--draft"] : args2, worktree);
-  } catch (e) {
-    if (!draft || !/draft pull requests are not supported/i.test(stderrOf(e))) throw e;
-    await run("gh", args2, worktree);
-    draft = false;
-    log3("this repository has no draft pull requests, so it was opened as an ordinary one");
-  }
-  const opened = await viewPr(run, worktree);
-  if (opened) log3(`opened PR ${opened.prUrl}${draft ? " (draft)" : ""}`);
-  return opened;
-}
-var stderrOf = (e) => String(e?.stderr ?? "");
-async function describeReviews(opts) {
-  const run = opts.run ?? realRun;
-  try {
-    const seen = await run("gh", ["pr", "view", "--json", "body"], opts.worktree);
-    const { body } = JSON.parse(seen);
-    const next = withSection(body ?? "", opts.section);
-    if (next !== body) await run("gh", ["pr", "edit", "--body", next], opts.worktree);
-  } catch (e) {
-    const why = stderrOf(e).trim() || (e instanceof Error ? e.message : String(e));
-    opts.log(`could not update the pull request's description: ${why.split("\n")[0]}`);
-  }
-}
-async function landFollowUp(opts) {
-  const { worktree, branch, log: log3 } = opts;
-  const run = opts.run ?? realRun;
-  const git4 = (args2) => run("git", args2, worktree);
-  const unmerged = await git4(["diff", "--name-only", "--diff-filter=U", "-z"]);
-  for (const file2 of unmerged.split("\0").filter(Boolean)) {
-    if (hasConflictMarkers(join8(worktree, file2))) {
-      throw new Error(`the conflict in ${file2} was not resolved`);
-    }
-  }
-  const open = await isDirty2(run, worktree) || await isMerging(worktree);
-  if (open) await stageWork(run, worktree);
-  if (opts.protection) {
-    await refuseProtected(worktree, opts.protection, { of: "index", run });
-  }
-  if (open) {
-    await git4(["commit", "--no-verify", "-m", opts.commitMessage]);
-    log3(`committed on ${branch}: ${opts.commitMessage.split("\n")[0]}`);
-  }
-  const ahead = await git4(["rev-list", "--count", `origin/${branch}..HEAD`]);
-  if (Number(ahead.trim()) === 0) return false;
-  await git4(["push", "--no-verify", "origin", branch]);
-  log3(`pushed ${branch}`);
-  return true;
-}
-function hasConflictMarkers(path) {
-  try {
-    return /^(<{7}|>{7}) /m.test(readFileSync7(path, "utf8"));
-  } catch {
-    return false;
-  }
-}
-async function viewPr(run, worktree) {
-  try {
-    const stdout = await run("gh", ["pr", "view", "--json", "url,number"], worktree);
-    const parsed = JSON.parse(stdout);
-    return parsed.url ? { prUrl: parsed.url, prNumber: parsed.number ?? 0 } : null;
-  } catch {
-    return null;
-  }
-}
-function clearHandoff(worktree) {
-  try {
-    rmSync3(join8(worktree, HANDOFF_FILE));
-  } catch {
-  }
-}
-
-// src/daemon/review.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join9 } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 // src/daemon/review-prompts.ts
 var LOOKS_FOR = {
@@ -9933,8 +9945,8 @@ function nullish(input) {
 }
 function cleanRegex(source) {
   const start = source.startsWith("^") ? 1 : 0;
-  const end = source.endsWith("$") ? source.length - 1 : source.length;
-  return source.slice(start, end);
+  const end2 = source.endsWith("$") ? source.length - 1 : source.length;
+  return source.slice(start, end2);
 }
 function floatSafeRemainder2(val, step) {
   const ratio = val / step;
@@ -13421,8 +13433,8 @@ var $ZodTemplateLiteral = /* @__PURE__ */ $constructor("$ZodTemplateLiteral", (i
       if (!source)
         throw new Error(`Invalid template literal part: ${part._zod.traits}`);
       const start = source.startsWith("^") ? 1 : 0;
-      const end = source.endsWith("$") ? source.length - 1 : source.length;
-      regexParts.push(source.slice(start, end));
+      const end2 = source.endsWith("$") ? source.length - 1 : source.length;
+      regexParts.push(source.slice(start, end2));
     } else if (part === null || primitiveTypes.has(typeof part)) {
       regexParts.push(escapeRegex(`${part}`));
     } else {
@@ -23963,10 +23975,15 @@ var LEFT_OPEN_MS = 60 * 6e4;
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
 
+// ../../../src/domain/worker/acceptance-record.ts
+var PICTURE_MAX_BYTES = 1024 * 1024;
+var DAY_MS = 24 * 60 * 6e4;
+
 // ../../../src/domain/worker/hosted.ts
 var HOSTED_TASK_MAX_MS = 5 * 60 * 6e4;
 var HOSTED_BATCH_MAX_MS = 20 * 60 * 6e4;
 var GITHUB_RENEW_BEFORE_MS = 15 * 6e4;
+var NARROW_MAX_MS = 30 * 6e4;
 var READ = ["GET", "HEAD"];
 var PACKAGES = [
   {
@@ -26085,6 +26102,10 @@ gave_up() {
   exit 1
 }
 
+# Only on an image of ours: what has to be running again after a start from one.
+# The agent can do without it, so nothing here ends the run.
+if [ -x /opt/kanon/boot ]; then timeout -k 5 90 /opt/kanon/boot >"$log" 2>&1 </dev/null; fi
+
 cd "$HOME"
 git clone --quiet "https://github.com/$KANON_GITHUB_REPO.git" work >"$log" 2>&1 || gave_up clone
 cd work
@@ -26203,13 +26224,13 @@ var ScreenGraphSchema = external_exports2.strictObject({
 }).check((ctx) => {
   const ids = new Set(ctx.value.screens.map((s) => s.id));
   ctx.value.transitions.forEach((t, i) => {
-    for (const end of ["fromId", "toId"]) {
-      if (!ids.has(t[end])) {
+    for (const end2 of ["fromId", "toId"]) {
+      if (!ids.has(t[end2])) {
         ctx.issues.push({
           code: "custom",
-          message: `transition references unknown screen id "${t[end]}"`,
-          path: ["transitions", i, end],
-          input: t[end]
+          message: `transition references unknown screen id "${t[end2]}"`,
+          path: ["transitions", i, end2],
+          input: t[end2]
         });
       }
     }
@@ -27100,8 +27121,8 @@ function navItems(content) {
     }
     if (selfClosing) continue;
     const window = content.slice(start, start + 400);
-    const end = window.search(/<\/[A-Za-z]/);
-    const inner = end === -1 ? window : window.slice(0, end);
+    const end2 = window.search(/<\/[A-Za-z]/);
+    const inner = end2 === -1 ? window : window.slice(0, end2);
     const texts3 = inner.split(/<[^>]*>/).map((t) => t.trim()).filter((t) => t.length > 0);
     const text2 = texts3[texts3.length - 1];
     if (text2) push(href, text2);
@@ -27911,28 +27932,28 @@ function renderDraftReport(report) {
   lines2.push("## Shape violations (the patch's work list)");
   const brief = violationBrief(report.violations);
   lines2.push(brief.length > 0 ? brief : "none \u2014 the draft already satisfies the IA laws");
-  const section = (title, items, empty) => {
+  const section2 = (title, items, empty) => {
     lines2.push("");
     lines2.push(`## ${title}`);
     if (items.length === 0) lines2.push(empty);
     else lines2.push(...items.map((i) => `- ${i}`));
   };
-  section(
+  section2(
     "Dead nav links (report these to the user \u2014 they are real findings)",
     report.deadNavLinks.map((d) => `${d.label} \xB7 ${d.route} \xB7 defined in ${d.ref}`),
     "none"
   );
-  section(
+  section2(
     "Unclaimed routes (add-feature material, or leave for the reviewer)",
     report.unclaimedRoutes,
     "none"
   );
-  section(
+  section2(
     "Unattached endpoints (fold into a feature's routePrefixes via set-boundary)",
     report.unattachedEndpoints,
     "none"
   );
-  section(
+  section2(
     "Unplaced backend clusters (add-feature with these globs, routeless)",
     report.unplacedBackendClusters.map((c) => `${c.token} \u2014 ${c.globs.join(", ")}`),
     "none"
@@ -28888,8 +28909,8 @@ function groundDive(dive, validRuleKeys, anchorUniverse) {
     if (okRule || validAnchors.length > 0) grounded += 1;
     else if (ungrounded.length < 8) ungrounded.push(preview(text2));
   };
-  for (const section of dive.sections) {
-    for (const p of section.paragraphs) check2(p.text, p.ruleRefs, p.anchors);
+  for (const section2 of dive.sections) {
+    for (const p of section2.paragraphs) check2(p.text, p.ruleRefs, p.anchors);
   }
   for (const flow of dive.flows) {
     for (const s of flow.steps) {
@@ -30287,8 +30308,8 @@ function blankComments(source) {
   let prevSignificant = "";
   const blankBlock = (from, i, close) => {
     void from;
-    const end = source.indexOf(close, i + 2);
-    const stop = end === -1 ? n : end + close.length;
+    const end2 = source.indexOf(close, i + 2);
+    const stop = end2 === -1 ? n : end2 + close.length;
     for (let j = i; j < stop; j++) if (source[j] !== "\n") out[j] = " ";
     return stop;
   };
@@ -30443,9 +30464,9 @@ function balancedBody(source, openIndex) {
       continue;
     }
     if (pair === "/*") {
-      const end = source.indexOf("*/", i + 2);
-      if (end === -1) return null;
-      i = end + 1;
+      const end2 = source.indexOf("*/", i + 2);
+      if (end2 === -1) return null;
+      i = end2 + 1;
       continue;
     }
     if (ch === "'" || ch === '"' || ch === "`") {

@@ -17410,8 +17410,8 @@ function groundDive(dive, validRuleKeys, anchorUniverse) {
     if (okRule || validAnchors.length > 0) grounded += 1;
     else if (ungrounded.length < 8) ungrounded.push(preview(text2));
   };
-  for (const section of dive.sections) {
-    for (const p of section.paragraphs) check(p.text, p.ruleRefs, p.anchors);
+  for (const section2 of dive.sections) {
+    for (const p of section2.paragraphs) check(p.text, p.ruleRefs, p.anchors);
   }
   for (const flow of dive.flows) {
     for (const s of flow.steps) {
@@ -20025,10 +20025,15 @@ var LEFT_OPEN_MS = 60 * 6e4;
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
 
+// ../../../src/domain/worker/acceptance-record.ts
+var PICTURE_MAX_BYTES = 1024 * 1024;
+var DAY_MS = 24 * 60 * 6e4;
+
 // ../../../src/domain/worker/hosted.ts
 var HOSTED_TASK_MAX_MS = 5 * 60 * 6e4;
 var HOSTED_BATCH_MAX_MS = 20 * 60 * 6e4;
 var GITHUB_RENEW_BEFORE_MS = 15 * 6e4;
+var NARROW_MAX_MS = 30 * 6e4;
 var READ = ["GET", "HEAD"];
 var PACKAGES = [
   {

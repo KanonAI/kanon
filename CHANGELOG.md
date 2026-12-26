@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.39.0 — 2026-12-25
+
+**Kanon says when the Claude account is empty, and takes one sentence for
+several answers.** Nothing to set up, and it works with the server as it is.
+
+- **A run that reads a ticket says when the account is out of credit.** It used
+  to say only that Claude Code gave no answer, so the same run was tried again on
+  the same account. Kanon can now ask for funds on the ticket and wait.
+- **A question somebody left open stays open.** When a reply answers one question
+  and leaves the other to a colleague, or says nothing about it, the run hands
+  that one back. It no longer fills it in from the code or a document.
+- **A run on an open pull request also does what people wrote.** Fixing a failed
+  check, it reads the message that came with it and does what that asks, within
+  the same change.
+
 ## 0.38.0 — 2026-12-25
 
 **A fact sheet says what it is.** The page Kanon makes before anyone scans a

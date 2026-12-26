@@ -83,7 +83,8 @@ your `note` that you did.
 ## Follow-up runs (`--followup REASON`)
 
 The pull request for this change is already open and you are on its branch. Do
-only what the reason names, then stop. **Skip steps 1 to 4, 7 and 8**: no plan,
+what the reason names and what `brief.messages` asks, within this change, and
+nothing else. Then stop. **Skip steps 1 to 4, 7 and 8**: no plan,
 no new branch, no new pull request, no status updates.
 
 Start with `git log --oneline -10` and the diff against the base branch, so you
