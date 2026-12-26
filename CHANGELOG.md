@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.40.0 — 2026-12-26
+
+**An agent no longer ticks off its own work.** Its pull request still lists what
+the ticket asked for, but without ticks: the one who built it is not the one who
+says that it works. Nothing to set up.
+
+- **An agent on Kanon's machines can have its work tried before it is pushed.**
+  The app is started from the finished code, with GitHub closed off, and each
+  thing the ticket asked for is tried on it, on a page or with a request. This is
+  not turned on yet. Until it is, a run goes as it did before.
+- **What could not be tried says so.** It is listed as "Not checked", with the
+  reason, and it never holds back the work.
+
 ## 0.39.0 — 2026-12-25
 
 **Kanon says when the Claude account is empty, and takes one sentence for

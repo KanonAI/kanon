@@ -14629,7 +14629,7 @@ async function requestOnce(target, method, path, body, meta, opts) {
         ...body !== void 0 ? { "content-type": "application/json" } : {},
         ...opts?.headers ?? {}
       },
-      ...body !== void 0 ? { body: JSON.stringify(body) } : {},
+      ...body !== void 0 ? { body: body instanceof Uint8Array ? body : JSON.stringify(body) } : {},
       signal: AbortSignal.timeout(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     });
   } catch (e) {
@@ -20025,6 +20025,9 @@ var LEFT_OPEN_MS = 60 * 6e4;
 // ../../../src/domain/worker/linear-thread.ts
 var SILENCE_MS = 20 * 6e4;
 
+// ../../../src/domain/worker/setup-try.ts
+var TRY_MAX_MS = 25 * 6e4;
+
 // ../../../src/domain/worker/acceptance-record.ts
 var PICTURE_MAX_BYTES = 1024 * 1024;
 var DAY_MS = 24 * 60 * 6e4;
@@ -20059,9 +20062,6 @@ var PACKAGES = [
     "*.githubusercontent.com"
   ].map((host) => ({ host, allow: "any" }))
 ];
-
-// ../../../src/domain/worker/setup-try.ts
-var TRY_MAX_MS = 25 * 6e4;
 
 // src/scan/graph.ts
 import { readFile as readFile3 } from "node:fs/promises";

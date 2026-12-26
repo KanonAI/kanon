@@ -458,7 +458,7 @@ One-line summary.
 - Typecheck: {pass/fail}
 
 ## Acceptance criteria
-- [x] {criterion}
+- {criterion}
 
 ## Affected product rules
 {Claim statements from the KB that this change alters}
