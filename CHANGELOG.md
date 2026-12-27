@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.43.0 — 2026-12-27
+
+**An app that does not start gets a second try.** Before an agent's work is
+tried, its app is started from a copy. When something was in the way for a
+moment, such as a port that another program had, nothing was checked. Nothing to
+set up.
+
+- **It waits a minute and starts the app once more**, from a new copy. Both tries
+  share the same 10 minutes.
+- **It says why the app did not start.** The end of what the command printed is
+  kept now, because that is where the reason is. It used to be the start.
+
 ## 0.42.0 — 2026-12-26
 
 **An agent knows when its time is up.** The worker stops a run after 30 minutes,

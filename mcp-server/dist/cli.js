@@ -8231,9 +8231,15 @@ var keptSteps = (steps) => steps.slice(0, KEPT_STEPS_MAX).map((s) => ({
   did: cut(s.did),
   at: s.at === null ? null : cut(s.at),
   error: s.error === null ? null : cut(s.error),
-  shown: s.picture || s.shown === null ? null : cut(s.shown)
+  shown: s.picture || s.shown === null ? null : (s.tool === "start" ? cutStart : cut)(s.shown)
 }));
 var cut = (text3) => text3.length > KEPT_TEXT_MAX ? `${text3.slice(0, KEPT_TEXT_MAX - 1)}\u2026` : text3;
+function cutStart(text3) {
+  if (text3.length <= KEPT_TEXT_MAX) return text3;
+  const end2 = text3.slice(2 - KEPT_TEXT_MAX);
+  return `\u2026
+${end2.includes("\n") ? end2.slice(end2.indexOf("\n") + 1) : ""}`;
+}
 function acceptanceRecord(criteria, said, hide, reach = []) {
   const clean3 = (text3) => maskSecrets(hide(text3));
   const maybe = (text3) => text3 === null ? null : clean3(text3);
@@ -8575,15 +8581,27 @@ var KitConfigSchema = external_exports.object({
 
 // src/daemon/app-copy.ts
 var START_MINUTES = 10;
+var PAUSE = 6e4;
 var PEOPLE_MINUTES = 3;
 var LIBRARY = "/opt/kanon";
 var OUTPUT_MAX2 = 3e3;
 async function startApp(opts) {
+  const until = Date.now() + (opts.minutes ?? START_MINUTES) * 6e4;
+  const pause = opts.pause ?? PAUSE;
+  const first = await oneGo(opts, until);
+  if (!first.again || Date.now() + pause >= until) return first;
+  opts.say?.("the app did not start, so it is tried once more");
+  await delay2(pause, null, { signal: opts.signal }).catch(() => {
+  });
+  if (opts.signal.aborted) return first;
+  const second = await oneGo({ ...opts, dir: join11(opts.dir, "again") }, until);
+  return second.ok || second.again ? second : first;
+}
+async function oneGo(opts, until) {
   const { recipe, dir, worktree, say = () => {
   }, run = realRun } = opts;
   const copy = join11(dirname3(worktree), `${basename(worktree)}-kanon-app`);
   const jobs = new Jobs(copy, opts.signal, opts.patience ?? 1e4);
-  const until = Date.now() + (opts.minutes ?? START_MINUTES) * 6e4;
   let madeUp = 0;
   const stop = async () => {
     await jobs.stop();
@@ -8598,7 +8616,7 @@ async function startApp(opts) {
   try {
     const taken = await answering(recipe);
     if (taken.length > 0) {
-      throw new JobFailed(`Something else already answers at ${taken[0]}`, "");
+      throw new JobFailed(`Something else already answers at ${taken[0]}`, "", false);
     }
     mkdirSync5(dir, { recursive: true });
     await makeCopy(run, worktree, copy);
@@ -8611,6 +8629,7 @@ async function startApp(opts) {
     let first = await people(until);
     return {
       ok: true,
+      again: false,
       app: {
         stop,
         healthy,
@@ -8623,7 +8642,7 @@ async function startApp(opts) {
     };
   } catch (e) {
     await stop();
-    return e instanceof JobFailed ? { ok: false, why: e.message, output: e.output } : { ok: false, why: `The app could not be started: ${firstLine2(e)}`, output: "" };
+    return e instanceof JobFailed ? { ok: false, why: e.message, output: e.output, again: e.again } : { ok: false, why: `The app could not be started: ${firstLine2(e)}`, output: "", again: true };
   }
 }
 var AS_KANON = ["-c", "user.name=Kanon", "-c", "user.email=worker@gokanon.com"];
@@ -8653,9 +8672,10 @@ async function removeCopy(run, worktree, copy) {
   });
 }
 var JobFailed = class extends Error {
-  constructor(message2, output) {
+  constructor(message2, output, again = true) {
     super(message2);
     this.output = output;
+    this.again = again;
   }
 };
 var RUN_ONLY = /^(KANON_|ANTHROPIC_|CLAUDE|GH_|GITHUB_)/i;
@@ -8678,7 +8698,8 @@ var Jobs = class {
     await stopGroup(job.child, this.patience);
     throw new JobFailed(
       how === null ? this.#outOfTime(`"${name}" was not done`) : `"${name}" failed (${how})`,
-      job.output()
+      job.output(),
+      how !== null
     );
   }
   /** Run it for as long as the app is needed, and return once that is ready. */
@@ -8692,7 +8713,7 @@ var Jobs = class {
       if (up) return;
       if (await this.#before(Math.min(until, Date.now() + 200), job.ended) !== null) continue;
       if (Date.now() >= until || this.signal.aborted) {
-        throw new JobFailed(this.#outOfTime("the app did not answer"), job.output());
+        throw new JobFailed(this.#outOfTime("the app did not answer"), job.output(), false);
       }
     }
   }
@@ -8775,7 +8796,9 @@ async function answering({ ready, map: map2 }) {
 function readMade(dir) {
   const people = readdirSync3(dir).filter((file2) => file2.endsWith(".json")).map((file2) => [basename(file2, ".json"), join11(dir, file2)]);
   const odd = people.find(([name]) => !isPerson(name));
-  if (odd) throw new JobFailed(`"people" left a session for "${odd[0]}", which is no name`, "");
+  if (odd) {
+    throw new JobFailed(`"people" left a session for "${odd[0]}", which is no name`, "", false);
+  }
   const about = join11(dir, "about.md");
   return {
     people: Object.fromEntries(people),
